@@ -115,8 +115,8 @@ def _agent_detail(report: Report, a: Agent) -> str:
         rows.append(("Config read", "<ul>" + "".join(f"<li><code>{e(p)}</code></li>" for p in a.config_files) + "</ul>"))
     if a.note:
         rows.append(("Note", e(a.note)))
-    rows.append(("Layout from", e({"tools": "the same paths shrapnel and blackbox read", "docs": "vendor documentation, December 2026",
-                                   "memory": "not yet checked against documentation or a real install"}.get(a.basis, a.basis))))
+    rows.append(("Layout from", e({"tools": "the same paths shrapnel and blackbox read", "docs": "vendor documentation, December 2026; the note says what it left out",
+                                   "memory": "memory; the vendor docs do not give the path"}.get(a.basis, a.basis))))
     body = "<dl>" + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows) + "</dl>"
 
     mine = [(f.severity.value, f.rule, f.agent, f.title, f.detail, f.source) for f in report.for_agent(a.name)]

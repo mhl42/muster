@@ -1,4 +1,11 @@
 <p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/muster-logo-dark.svg">
+    <img src="assets/muster-logo-light.svg" alt="muster &middot; agent roll call" width="520">
+  </picture>
+</p>
+
+<p align="center">
   <a href="https://github.com/mhl42/muster/actions/workflows/ci.yml"><img src="https://github.com/mhl42/muster/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <img src="https://img.shields.io/badge/python-3.11%2B-0E1116" alt="Python 3.11 or later">
   <img src="https://img.shields.io/badge/dependencies-0-0E1116" alt="No dependencies">
@@ -125,12 +132,14 @@ muster's own rules. shrapnel, blackbox and subtext keep theirs.
 | Depth | Agents | What you get |
 | --- | --- | --- |
 | Full | Claude Code, Codex, Gemini CLI, Cursor | Every column, with shrapnel and blackbox results |
-| Inventory, layout from documentation | Antigravity, Pi, opencode, MiniMax Code, Mini-Agent, Deep Code | Found, version, credential, provider, MCP servers, muster's rules |
-| Inventory, layout from memory | VS Code with Copilot, Copilot CLI, CodeWhale, Cline, Roo Code, Kilo Code, Windsurf, Goose, Aider, Kiro, Amp, Amazon Q Developer CLI, Qwen Code, Crush, Droid, Continue, Zed, OpenClaw, Claude Desktop, Augment Code | The same, with paths that have not yet been checked against a real install |
+| Inventory, layout from documentation | Antigravity, Pi, opencode, MiniMax Code, Mini-Agent, Deep Code, CodeWhale, VS Code with Copilot, Copilot CLI, Cline, Kilo Code, Windsurf (Devin Desktop), Goose, Aider, Kiro, Amp, Amazon Q Developer CLI, Qwen Code, Crush, Droid, Continue, OpenClaw, Claude Desktop, Augment Code | Found, version, credential, provider, MCP servers, muster's rules |
+| Inventory, layout from memory | Roo Code, Zed | The same. Their docs name the config file and not its folder |
+
+"From documentation" means the vendor's pages were read in December 2026. Documentation is often silent on where a login or a session log is kept. Where it was, the agent's note says so, and `muster --verbose` prints the note.
 
 A note on MiniMax and DeepSeek. MiniMax ships two harnesses of its own. DeepSeek ships none: the tools that carry its name are community projects. Both are far more often a provider behind another agent, which is why the Provider column exists.
 
-Adding an agent is one entry in [`src/muster/registry.py`](src/muster/registry.py). Corrections to paths are very welcome, most of all for the "memory" rows.
+Adding an agent is one entry in [`src/muster/registry.py`](src/muster/registry.py). Corrections to paths are very welcome. No entry has been checked against a real install yet.
 
 ## Everyday use
 
