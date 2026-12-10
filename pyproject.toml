@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-muster"
+version = "0.1.0"
+description = "A roll call of the AI coding agents on your machine: installed, credentialed, current, configured"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [{ name = "Mostly Harmless" }]
+dependencies = []
+classifiers = [
+  "Environment :: Console",
+  "Topic :: Security",
+  "Programming Language :: Python :: 3",
+]
+
+[project.scripts]
+muster = "muster.cli:main"
+
+[project.optional-dependencies]
+# The three Mostly Harmless tools muster can call. They are not on PyPI yet, so they are named by repository.
+tools = [
+  "shrapnel @ git+https://github.com/mhl42/shrapnel",
+  "agent-blackbox @ git+https://github.com/mhl42/blackbox",
+  "agent-subtext @ git+https://github.com/mhl42/subtext",
+]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
