@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import platform
+import time
 from dataclasses import dataclass
+from typing import Callable
 from datetime import datetime, timezone
 
 from . import __version__, detect, tools, updates
@@ -103,27 +105,72 @@ def _agent(ctx: Context, h: Harness, opts: Options, findings: list[Finding], shr
     return agent
 
 
-def run(ctx: Context, opts: Options | None = None) -> Report:
+# What a progress listener is told: what is being read now, steps done, steps in all.
+Progress = Callable[[str, int, int], None]
+
+
+def run(ctx: Context, opts: Options | None = None, progress: Progress | None = None) -> Report:
     opts = opts or Options()
     findings: list[Finding] = []
     notes: list[str] = []
     versions = tools.versions() if opts.use_tools else {}
-    shrapnel_results, shrapnel_profiles, n = tools.run_shrapnel(ctx) if opts.use_tools else ({}, {}, [])
-    notes += n
+    have = {name for name, version in versions.items() if version != "not installed"}
+    use_shrapnel = "shrapnel" in have
+    use_blackbox = "blackbox" in have and opts.sessions > 0
+    use_subtext = "subtext" in have
+
+    total = len(HARNESSES) + use_shrapnel + use_blackbox + use_subtext + opts.check_updates
+    done = 0
+    spent: list[tuple[str, float]] = []
+    began = phase_began = time.monotonic()
+
+    def say(text: str) -> None:
+        if progress is not None:
+            try:
+                progress(text, done, total)
+            except Exception:  # noqa: BLE001 - a broken progress display must not stop the roll call
+                pass
+
+    def phase_end(name: str) -> None:
+        nonlocal phase_began
+        now = time.monotonic()
+        spent.append((name, now - phase_began))
+        phase_began = now
+
+    shrapnel_results, shrapnel_profiles = {}, {}
+    if use_shrapnel:
+        say("shrapnel is reading agent settings")
+        shrapnel_results, shrapnel_profiles, n = tools.run_shrapnel(ctx)
+        notes += n
+        done += 1
+        phase_end("shrapnel")
 
     agents: list[Agent] = []
     not_found: list[str] = []
     for h in HARNESSES:
+        say(f"looking for {h.name}")
         agent = _agent(ctx, h, opts, findings, shrapnel_profiles.get(h.shrapnel) if h.shrapnel else None)
         if agent is None:
             not_found.append(h.name)
         else:
             agents.append(agent)
+        done += 1
+    phase_end("agents")
 
-    blackbox_results, n = tools.run_blackbox(ctx, opts.sessions) if opts.use_tools and opts.sessions > 0 else ({}, [])
-    notes += n
-    subtext_results, n = tools.run_subtext(ctx) if opts.use_tools else ({}, [])
-    notes += n
+    blackbox_results = {}
+    if use_blackbox:
+        say("blackbox is listing session logs")
+        blackbox_results, n = tools.run_blackbox(ctx, opts.sessions, say)
+        notes += n
+        done += 1
+        phase_end("blackbox")
+    subtext_results = {}
+    if use_subtext:
+        say("subtext is reading instruction files")
+        subtext_results, n = tools.run_subtext(ctx, say)
+        notes += n
+        done += 1
+        phase_end("subtext")
 
     by_id = {h.id: h for h in HARNESSES}
     for agent in agents:
@@ -148,6 +195,7 @@ def run(ctx: Context, opts: Options | None = None) -> Report:
             registry, name = by_id[agent.id].package
             if not (agent.version and name):
                 continue
+            say(f"asking the {registry} registry about {name}")
             agent.latest = updates.latest(registry, name)
             checked += 1
             if agent.latest:
@@ -157,6 +205,13 @@ def run(ctx: Context, opts: Options | None = None) -> Report:
                         "MU007", Severity.LOW, agent.name, f"Version {agent.version} is behind {agent.latest}",
                         f"Read from the {registry} registry entry for {name}. Agent releases often carry security fixes."))
         notes.append(f"update check asked the public registries about {checked} package name{'s' if checked != 1 else ''}")
+        done += 1
+        phase_end("update check")
+
+    done = total
+    say("done")
+    notes.append(f"read in {time.monotonic() - began:.1f} s ("
+                 + ", ".join(f"{name} {seconds:.1f}" for name, seconds in spent) + ")")
 
     findings.sort(key=lambda f: (-f.severity.rank, f.rule, f.agent, f.title))
     return Report(

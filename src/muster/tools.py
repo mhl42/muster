@@ -6,6 +6,7 @@ Each tool is optional. When one is not installed, muster says so and carries on 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Callable
 
 from .context import Context
 from .model import ToolResult
@@ -56,7 +57,8 @@ def run_shrapnel(ctx: Context) -> tuple[dict[str, ToolResult], dict[str, object]
     return {name: _result("shrapnel", rows) for name, rows in per.items()}, profiles, []
 
 
-def run_blackbox(ctx: Context, limit: int) -> tuple[dict[str, ToolResult], list[str]]:
+def run_blackbox(ctx: Context, limit: int, say: Callable[[str], None] = lambda text: None,
+                 ) -> tuple[dict[str, ToolResult], list[str]]:
     """Findings from the newest `limit` sessions of each agent blackbox can read."""
     try:
         from blackbox import sources
@@ -75,7 +77,9 @@ def run_blackbox(ctx: Context, limit: int) -> tuple[dict[str, ToolResult], list[
     for agent, agent_refs in by_agent.items():
         rows: list[dict] = []
         read = failed = 0
-        for ref in agent_refs[:limit]:
+        chosen = agent_refs[:limit]
+        for number, ref in enumerate(chosen, 1):
+            say(f"blackbox is reading {agent} session {number} of {len(chosen)}")
             try:
                 session = sources.parse(ref)
                 if not session.events:
@@ -97,7 +101,8 @@ def _covered(prefix: str, user_paths: tuple[str, ...]) -> bool:
     return any(p.startswith(prefix) or prefix.startswith(p) for p in user_paths)
 
 
-def run_subtext(ctx: Context) -> tuple[dict[str, ToolResult], list[str]]:
+def run_subtext(ctx: Context, say: Callable[[str], None] = lambda text: None,
+                ) -> tuple[dict[str, ToolResult], list[str]]:
     """Hidden-instruction findings in the instruction files each agent loads from the home folder."""
     try:
         from subtext.files import USER_PATHS
@@ -122,6 +127,7 @@ def run_subtext(ctx: Context) -> tuple[dict[str, ToolResult], list[str]]:
                 root = ctx.home / prefix
                 if root.exists() and not _covered(prefix, USER_PATHS):
                     shown = "~/" + (prefix.rstrip("/") + "/" if root.is_dir() else prefix.rsplit("/", 1)[0] + "/")
+                    say(f"subtext is reading {shown}")
                     collect(run([root]), shown)
     except Exception as exc:  # noqa: BLE001
         return {}, [f"subtext failed: {type(exc).__name__}"]
