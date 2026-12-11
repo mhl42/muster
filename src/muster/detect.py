@@ -158,7 +158,7 @@ def read_configs(ctx: Context, h: Harness) -> tuple[dict[Path, dict], list[str]]
     parsed: dict[Path, dict] = {}
     unread: list[str] = []
     for spec in h.configs:
-        for path in ctx.expand(h, spec):
+        for path in _glob(ctx.expand(h, spec)):
             if not path.is_file():
                 continue
             data = read_config(path)
@@ -170,6 +170,20 @@ def read_configs(ctx: Context, h: Harness) -> tuple[dict[Path, dict], list[str]]
 
 
 _TOKEN_LIKE = re.compile(r"^(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{32,}$")
+
+
+def _glob(paths: list[Path]) -> list[Path]:
+    """Registry paths may end in a pattern such as `cli-agents/*.json`."""
+    out: list[Path] = []
+    for path in paths:
+        if "*" in path.name:
+            try:
+                out += sorted(path.parent.glob(path.name))[:50]
+            except OSError:
+                pass
+        else:
+            out.append(path)
+    return out
 
 
 def _scrub_url(url: str) -> str:
@@ -211,9 +225,10 @@ def _scrub_command(command: object, args: object) -> str:
 
 def _server_maps(data: dict, file_name: str) -> list[dict]:
     maps = []
-    for key in ("mcpServers", "mcp_servers", "context_servers"):
-        if isinstance(data.get(key), dict):
-            maps.append(data[key])
+    for key, value in data.items():
+        # Amp writes the key as "amp.mcpServers".
+        if isinstance(value, dict) and (key in ("mcpServers", "mcp_servers", "context_servers") or key.endswith(".mcpServers")):
+            maps.append(value)
     mcp = data.get("mcp")
     if isinstance(mcp, dict):
         maps.append(mcp["servers"] if isinstance(mcp.get("servers"), dict) else mcp)
@@ -252,7 +267,7 @@ def _last_key(path: tuple[str, ...]) -> str:
 
 
 def _in_mcp(path: tuple[str, ...]) -> bool:
-    return any(p in MCP_KEYS for p in path[:2])
+    return any(p in MCP_KEYS or p.endswith(".mcpServers") for p in path[:2])
 
 
 def find_plain_keys(ctx: Context, parsed: dict[Path, dict], skip_mcp: bool) -> list[tuple[str, str]]:

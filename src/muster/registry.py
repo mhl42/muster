@@ -12,8 +12,8 @@ these tokens, expanded by paths.expand():
 
 `basis` says how well muster knows the layout:
   tools   the same paths are read by shrapnel or blackbox, which have tests against real files
-  docs    checked against the vendor's documentation in December 2026
-  memory  not yet checked against documentation or a real install
+  docs    checked against the vendor's documentation in December 2026; each note says what the docs left out
+  memory  the docs do not give the path, so it comes from how the tool worked earlier in 2026
 """
 
 from __future__ import annotations
@@ -109,18 +109,22 @@ HARNESSES: tuple[Harness, ...] = (
         provider="Cursor", shrapnel="Cursor", blackbox="Cursor", instructions=(".cursor/",),
     ),
     Harness(
-        id="vscode-copilot", name="VS Code (Copilot)", vendor="Microsoft / GitHub",
+        id="vscode-copilot", name="VS Code (Copilot)", vendor="Microsoft / GitHub", basis="docs",
+        note="Copilot in VS Code also loads ~/.copilot/mcp-config.json, which it shares with Copilot CLI. "
+             "The profile mcp.json path is from memory; the docs name the file and not its folder.",
         binaries=("code",), apps=("Visual Studio Code.app",), extensions=("github.copilot", "github.copilot-chat"),
-        markers=("{appdata}/Code/User",), configs=("{appdata}/Code/User/mcp.json",),
+        markers=("{appdata}/Code/User",), configs=("{appdata}/Code/User/mcp.json", "~/.copilot/mcp-config.json"),
         login_elsewhere=_EDITOR_SECRETS, provider="GitHub Copilot", shrapnel="VS Code (Copilot)",
     ),
     Harness(
-        id="copilot-cli", name="Copilot CLI", vendor="GitHub",
-        binaries=("copilot",), strict_binary=True, markers=("~/.copilot",),
-        configs=("~/.copilot/config.json", "~/.copilot/mcp-config.json"),
-        login_keys=(("~/.copilot/config.json", "logged_in_users"), ("~/.copilot/config.json", "last_logged_in_user")),
+        id="copilot-cli", name="Copilot CLI", vendor="GitHub", basis="docs",
+        note="providers.json holds bring-your-own keys in plain text. The key names muster uses to spot a "
+             "sign-in in config.json are from memory.",
+        binaries=("copilot",), strict_binary=True, markers=("~/.copilot",), home_env="COPILOT_HOME",
+        configs=("{root}/config.json", "{root}/settings.json", "{root}/mcp-config.json", "{root}/providers.json"),
+        login_keys=(("{root}/config.json", "logged_in_users"), ("{root}/config.json", "last_logged_in_user")),
         env_keys=("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"),
-        sessions=(("~/.copilot/session-state", "*"),),
+        sessions=(("{root}/session-state", "*"), ("{root}", "session-store.db")),
         package=("npm", "@github/copilot"), provider="GitHub Copilot",
     ),
     Harness(
@@ -163,107 +167,141 @@ HARNESSES: tuple[Harness, ...] = (
         package=("npm", "@vegamo/deepcode-cli"), provider="DeepSeek", instructions=(".deepcode/skills",),
     ),
     Harness(
-        id="codewhale", name="CodeWhale", vendor="CodeWhale (community)",
-        note="Was DeepSeek-TUI. Not affiliated with DeepSeek. Config path is a guess.",
-        binaries=("codewhale", "codew", "deepseek-tui"), markers=("~/.codewhale", "~/.deepseek"),
-        configs=("~/.codewhale/config.toml", "~/.deepseek/config.toml"), env_keys=("DEEPSEEK_API_KEY",),
-        package=("npm", "codewhale"), provider="DeepSeek",
+        id="codewhale", name="CodeWhale", vendor="CodeWhale (community)", basis="docs",
+        note="Was DeepSeek-TUI. Not affiliated with DeepSeek. It still reads ~/.deepseek when ~/.codewhale has no "
+             "copy. Keys go to the system keyring, which muster does not open.",
+        binaries=("codewhale", "codew"), markers=("~/.codewhale", "~/.deepseek"), home_env="CODEWHALE_HOME",
+        configs=("{root}/config.toml", "{root}/mcp.json", "~/.deepseek/config.toml", "~/.deepseek/mcp.json"),
+        env_keys=("DEEPSEEK_API_KEY",), login_elsewhere="the system keyring",
+        sessions=(("{root}/sessions", "*"),), package=("npm", "codewhale"), provider="DeepSeek",
     ),
     Harness(
-        id="cline", name="Cline", vendor="Cline Bot", extensions=("saoudrizwan.claude-dev",),
-        configs=("{editor}/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json",),
-        sessions=(("{editor}/globalStorage/saoudrizwan.claude-dev/tasks", "*"),), login_elsewhere=_EDITOR_SECRETS,
+        id="cline", name="Cline", vendor="Cline Bot", basis="docs",
+        note="The CLI keeps everything under ~/.cline. The editor extension's own storage path is from memory.",
+        binaries=("cline",), markers=("~/.cline",), home_env="CLINE_DIR", extensions=("saoudrizwan.claude-dev",),
+        configs=("{root}/data/settings/cline_mcp_settings.json",
+                 "{editor}/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json"),
+        creds=("{root}/data/settings/providers.json",),
+        sessions=(("{root}/data/sessions", "*"), ("{editor}/globalStorage/saoudrizwan.claude-dev/tasks", "*")),
+        login_elsewhere=_EDITOR_SECRETS,
     ),
     Harness(
-        id="roo-code", name="Roo Code", vendor="Roo Code", extensions=("rooveterinaryinc.roo-cline",),
+        id="roo-code", name="Roo Code", vendor="Roo Code",
+        note="The docs name the global file mcp_settings.json and not its folder, so the path is from memory.",
+        extensions=("rooveterinaryinc.roo-cline",),
         configs=("{editor}/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json",),
         sessions=(("{editor}/globalStorage/rooveterinaryinc.roo-cline/tasks", "*"),), login_elsewhere=_EDITOR_SECRETS,
     ),
     Harness(
-        id="kilo-code", name="Kilo Code", vendor="Kilo Code", extensions=("kilocode.kilo-code",),
-        configs=("{editor}/globalStorage/kilocode.kilo-code/settings/mcp_settings.json",),
+        id="kilo-code", name="Kilo Code", vendor="Kilo Code", basis="docs",
+        note="Extension and CLI share ~/.config/kilo. The older extension storage path is from memory.",
+        binaries=("kilo",), markers=("{config}/kilo",), extensions=("kilocode.kilo-code",),
+        configs=("{config}/kilo/kilo.json", "{config}/kilo/kilo.jsonc", "{config}/kilo/config.json",
+                 "{editor}/globalStorage/kilocode.kilo-code/settings/mcp_settings.json"),
         sessions=(("{editor}/globalStorage/kilocode.kilo-code/tasks", "*"),), login_elsewhere=_EDITOR_SECRETS,
     ),
     Harness(
-        id="windsurf", name="Windsurf", vendor="Cognition",
-        binaries=("windsurf",), apps=("Windsurf.app",), markers=("~/.codeium/windsurf",),
-        configs=("~/.codeium/windsurf/mcp_config.json",), login_elsewhere=_APP_STORAGE, provider="Windsurf",
-        instructions=(".codeium/windsurf/",),
+        id="windsurf", name="Windsurf (Devin Desktop)", vendor="Cognition", basis="docs",
+        note="Being renamed Devin Desktop. Cascade's own MCP file is now ~/.config/devin/mcp_config.json; "
+             "the ~/.codeium/windsurf file is still read by the editor.",
+        binaries=("windsurf",), apps=("Windsurf.app", "Devin.app"),
+        markers=("~/.codeium/windsurf", "~/.codeium/windsurf-next", "{config}/devin"),
+        configs=("{config}/devin/mcp_config.json", "~/.codeium/windsurf/mcp_config.json",
+                 "~/.codeium/windsurf-next/mcp_config.json"),
+        login_elsewhere=_APP_STORAGE, provider="Windsurf",
+        instructions=(".codeium/windsurf/", ".config/devin/skills", ".devin/rules"),
     ),
     Harness(
-        id="goose", name="Goose", vendor="Block",
+        id="goose", name="Goose", vendor="Block", basis="docs",
+        note="Secrets go to the system keyring. secrets.yaml is used only when the keyring is off, and its folder "
+             "is from memory, as is the sessions folder.",
         binaries=("goose",), markers=("{config}/goose", "{data}/goose"),
         configs=("{config}/goose/config.yaml",), creds=("{config}/goose/secrets.yaml",), keychain=("goose",),
         sessions=(("{data}/goose/sessions", "*"),), instructions=(".config/goose/",),
     ),
     Harness(
-        id="aider", name="Aider", vendor="Aider AI",
-        note="Aider writes its chat history into each repository, so muster does not count sessions.",
+        id="aider", name="Aider", vendor="Aider AI", basis="docs",
+        note="Aider writes its chat history into each repository (.aider.chat.history.md), so muster does not "
+             "count sessions. It also reads ~/.env, which muster does not open.",
         binaries=("aider",), markers=("~/.aider.conf.yml", "~/.aider"), configs=("~/.aider.conf.yml",),
         env_keys=("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY"),
         package=("pypi", "aider-chat"),
     ),
     Harness(
-        id="kiro", name="Kiro", vendor="Amazon",
-        binaries=("kiro", "kiro-cli"), apps=("Kiro.app",), markers=("~/.kiro",),
-        configs=("~/.kiro/settings/mcp.json",), login_elsewhere=_APP_STORAGE, provider="Amazon (Kiro)",
-        instructions=(".kiro/steering",),
+        id="kiro", name="Kiro", vendor="Amazon", basis="docs",
+        note="secrets.json holds MCP client secrets, readable only by you and not encrypted. "
+             "Where the sign-in itself lives is not documented.",
+        binaries=("kiro-cli", "kiro"), apps=("Kiro.app",), markers=("~/.kiro",),
+        configs=("~/.kiro/settings/mcp.json",), creds=("~/.kiro/secrets.json",),
+        login_elsewhere=_APP_STORAGE, provider="Amazon (Kiro)", instructions=(".kiro/steering",),
     ),
     Harness(
-        id="amp", name="Amp", vendor="Sourcegraph",
-        binaries=("amp",), strict_binary=True, markers=("{config}/amp", "{data}/amp"),
-        configs=("{config}/amp/settings.json",), creds=("{data}/amp/secrets.json",), env_keys=("AMP_API_KEY",),
+        id="amp", name="Amp", vendor="Sourcegraph", basis="docs",
+        note="The docs do not say where Amp keeps its login.",
+        binaries=("amp",), strict_binary=True, markers=("{config}/amp",),
+        configs=("{config}/amp/settings.json", "{config}/amp/settings.jsonc"), env_keys=("AMP_API_KEY",),
+        login_elsewhere="a login whose location is not documented",
         package=("npm", "@sourcegraph/amp"), provider="Amp",
     ),
     Harness(
-        id="amazon-q", name="Amazon Q Developer CLI", vendor="Amazon",
-        binaries=("qchat",), markers=("~/.aws/amazonq",), configs=("~/.aws/amazonq/mcp.json",),
+        id="amazon-q", name="Amazon Q Developer CLI", vendor="Amazon", basis="docs",
+        note="MCP servers live in agent files under ~/.aws/amazonq/cli-agents. The older mcp.json is read too.",
+        binaries=("qchat",), markers=("~/.aws/amazonq",),
+        configs=("~/.aws/amazonq/cli-agents/*.json", "~/.aws/amazonq/agents/default.json", "~/.aws/amazonq/mcp.json"),
         login_elsewhere="the AWS sign-in cache", provider="Amazon Q",
     ),
     Harness(
-        id="qwen-code", name="Qwen Code", vendor="Alibaba",
+        id="qwen-code", name="Qwen Code", vendor="Alibaba", basis="docs",
+        note="Keys can sit in plain text in the env block of settings.json or in ~/.qwen/.env. "
+             "The OAuth file name is from memory.",
         binaries=("qwen",), markers=("~/.qwen",), configs=("~/.qwen/settings.json",),
-        creds=("~/.qwen/oauth_creds.json",), env_keys=("DASHSCOPE_API_KEY",),
+        creds=("~/.qwen/oauth_creds.json", "~/.qwen/.env"), env_keys=("DASHSCOPE_API_KEY",),
         package=("npm", "@qwen-code/qwen-code"), provider="Alibaba (Qwen)",
     ),
     Harness(
-        id="crush", name="Crush", vendor="Charm",
+        id="crush", name="Crush", vendor="Charm", basis="docs",
+        note="Current builds use ~/.config/crush/crushrc, a command file muster does not parse. "
+             "Only the older crush.json is read for MCP servers and providers.",
         binaries=("crush",), markers=("{config}/crush", "{data}/crush"),
         configs=("{config}/crush/crush.json",), creds=("{data}/crush/crush.json",),
         package=("npm", "@charmland/crush"),
     ),
     Harness(
-        id="droid", name="Droid", vendor="Factory",
+        id="droid", name="Droid", vendor="Factory", basis="docs",
         binaries=("droid",), markers=("~/.factory",),
-        configs=("~/.factory/settings.json", "~/.factory/mcp.json", "~/.factory/config.json"),
-        env_keys=("FACTORY_API_KEY",), login_elsewhere="a login whose location muster has not confirmed",
+        configs=("~/.factory/settings.json", "~/.factory/settings.local.json", "~/.factory/mcp.json"),
+        env_keys=("FACTORY_API_KEY",), login_elsewhere="the system keyring, or a fallback file the docs do not name",
         provider="Factory",
     ),
     Harness(
-        id="continue", name="Continue", vendor="Continue",
+        id="continue", name="Continue", vendor="Continue", basis="docs",
+        note="The docs do not say where sessions are kept; the folder is from memory.",
         binaries=("cn",), strict_binary=True, extensions=("continue.continue",), markers=("~/.continue",),
         configs=("~/.continue/config.yaml", "~/.continue/config.json"),
         sessions=(("~/.continue/sessions", "*.json"),), package=("npm", "@continuedev/cli"),
     ),
     Harness(
         id="zed", name="Zed", vendor="Zed Industries",
+        note="The docs confirm the context_servers key and not the settings file's folder, so the path is from memory.",
         binaries=("zed",), apps=("Zed.app",), markers=("{config}/zed",), configs=("{config}/zed/settings.json",),
         login_elsewhere="the system keychain",
     ),
     Harness(
-        id="openclaw", name="OpenClaw", vendor="OpenClaw",
+        id="openclaw", name="OpenClaw", vendor="OpenClaw", basis="docs",
+        note="openclaw.json is JSON5. muster reads the JSON-with-comments subset and reports the file as unread otherwise.",
         binaries=("openclaw",), markers=("~/.openclaw",), configs=("~/.openclaw/openclaw.json",),
-        package=("npm", "openclaw"),
+        creds=("~/.openclaw/.env",), package=("npm", "openclaw"),
     ),
     Harness(
-        id="claude-desktop", name="Claude Desktop", vendor="Anthropic",
+        id="claude-desktop", name="Claude Desktop", vendor="Anthropic", basis="docs",
         apps=("Claude.app",), markers=("{appdata}/Claude/claude_desktop_config.json",),
         configs=("{appdata}/Claude/claude_desktop_config.json",), login_elsewhere=_APP_STORAGE, provider="Anthropic",
     ),
     Harness(
-        id="augment", name="Augment Code", vendor="Augment",
+        id="augment", name="Augment Code", vendor="Augment", basis="docs",
         binaries=("auggie",), extensions=("augment.vscode-augment",), markers=("~/.augment",),
-        configs=("~/.augment/settings.json",), login_elsewhere="a login whose location muster has not confirmed",
+        configs=("~/.augment/settings.json",), env_keys=("AUGMENT_SESSION_AUTH",),
+        login_elsewhere="a local session file the docs do not name",
         package=("npm", "@augmentcode/auggie"), provider="Augment",
     ),
 )

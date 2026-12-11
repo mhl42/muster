@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-label="muster">
+  <title>muster</title>
+  <circle cx="66" cy="66" r="19" fill="#FAF6EE"/>
+  <circle cx="120" cy="66" r="19" fill="#FAF6EE"/>
+  <circle cx="174" cy="66" r="19" fill="#FAF6EE"/>
+  <circle cx="66" cy="120" r="19" fill="#F5C518"/>
+  <circle cx="120" cy="120" r="19" fill="#FAF6EE"/>
+  <circle cx="174" cy="120" r="19" fill="#FAF6EE"/>
+  <circle cx="66" cy="174" r="19" fill="#FAF6EE"/>
+  <circle cx="120" cy="174" r="19" fill="#FAF6EE"/>
+  <circle cx="174" cy="174" r="15" fill="none" stroke="#FAF6EE" stroke-width="8" stroke-dasharray="0.01 15.7" stroke-linecap="round"/>
+</svg>

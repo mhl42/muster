@@ -23,8 +23,9 @@ Version 0.1.0.
 | --- | --- | --- |
 | The detectors work on the layouts in the registry | A made-up home folder with ten agents, built by the test suite | Weak on its own: we wrote both sides |
 | Claude Code, Codex, Gemini CLI and Cursor paths are right | The same paths are read by shrapnel and blackbox | Fair. Those tools have seen a little real data |
-| Antigravity, Pi, opencode, MiniMax Code, Mini-Agent and Deep Code paths are right | Vendor documentation read in December 2026 | Fair for config, weaker for sessions. No real install was read |
-| Every other agent's paths are right | Memory of how the tool worked earlier in 2026 | Weak. `muster agents` marks these "layout from memory" |
+| The 24 "layout from docs" agents have the right config and MCP paths | Vendor documentation read in December 2026 | Fair. No real install was read |
+| Their credential and session paths are right | The same pages, which often do not say. Each agent's note lists what was left to memory | Weak where the note says so |
+| Roo Code and Zed paths are right | Memory. Their docs name the file and not its folder | Weak |
 | No secret value reaches a report | Twelve planted secrets in the test home, checked against text, HTML and JSON output | Good for the shapes we planted. See limits 5 and 6 |
 | The local page cannot be reached or scripted from outside | Tests for the token, the Host check, read-only methods and the content policy | Fair. No outside review yet |
 | It works on macOS | Path logic only, with a faked keychain and application bundle | Weak. Version 0.1.0 was built and run on Linux |
@@ -53,6 +54,9 @@ Version 0.1.0.
 - MU005 needs shrapnel, and only fires for the agents shrapnel reads.
 - For agents blackbox cannot read, the History column is a count of session files. Nothing in them is analysed.
 - The session count is a count of files. Sub-agent transcripts count as files, so it can exceed the number of sessions.
+- Crush now keeps its settings in `crushrc`, a command file muster does not parse. Only the older `crush.json` is read.
+- OpenClaw's config is JSON5. muster reads it when it is also valid JSON with comments, and reports it unread otherwise.
+- Copilot CLI: the config keys muster uses to spot a sign-in come from memory, so a signed-in Copilot CLI may read as "none found".
 - Antigravity has two MCP config paths in circulation. muster reads both, and has not confirmed which one current builds use.
 - Path segments and bare arguments of 32 or more letters and digits are redacted as likely tokens. A long hash that is not a secret is redacted too.
 - `--check-updates` compares against the newest published version. It does not know about release channels, and an agent installed by another route than npm or PyPI is compared against the wrong thing or not at all.

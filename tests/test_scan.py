@@ -185,3 +185,41 @@ def test_text_report_shape(report):
     assert "does not ask the provider" in text
     line = next(l for l in text.splitlines() if l.startswith("Codex"))
     assert "0.170.0" in line and "present (file)" in line and "DeepSeek" in line
+
+
+def test_layouts_confirmed_from_vendor_docs(ctx, home):
+    def put(rel, data):
+        path = home / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data if isinstance(data, str) else json.dumps(data))
+
+    put(".config/amp/settings.jsonc", '{\n  // amp\n  "amp.mcpServers": {"pw": {"command": "npx", "args": ["playwright-mcp"]}},\n}')
+    put(".aws/amazonq/cli-agents/default.json", {"mcpServers": {"aws-docs": {"command": "uvx", "args": ["docs"]}}})
+    put(".config/kilo/kilo.jsonc", {"mcp": {"ctx": {"type": "remote", "url": "https://mcp.example.com/mcp"}}})
+    put(".config/devin/mcp_config.json", {"mcpServers": {"gh": {"serverUrl": "https://api.example.com/mcp"}}})
+    put(".codewhale/mcp.json", {"mcpServers": {"fs": {"command": "fs-server"}}})
+    put(".codewhale/sessions/one.json", "{}")
+    put(".copilot/providers.json", {"deepseek": {"apiKey": SECRETS["deepcode"], "baseUrl": "https://api.deepseek.com"}})
+    put(".copilot/mcp-config.json", {"mcpServers": {"notes": {"command": "notes-mcp"}}})
+    put(".cline/data/settings/cline_mcp_settings.json", {"mcpServers": {"db": {"command": "db-mcp"}}})
+    put(".cline/data/settings/providers.json", {"anthropic": {"apiKey": SECRETS["pi"]}})
+    put(".kiro/secrets.json", {"client": SECRETS["qwen"]})
+    put(".qwen/.env", f"DASHSCOPE_API_KEY={SECRETS['qwen']}\n")
+    report = run(ctx, OFF)
+    servers = lambda n: [s.name for s in agent(report, n).mcp_servers]  # noqa: E731
+    assert servers("Amp") == ["pw"]
+    assert servers("Amazon Q Developer CLI") == ["aws-docs"]
+    assert servers("Kilo Code") == ["ctx"]
+    assert servers("Windsurf (Devin Desktop)") == ["gh"]
+    assert servers("CodeWhale") == ["fs"] and agent(report, "CodeWhale").sessions.count == 1
+    assert servers("Copilot CLI") == ["notes"]
+    assert "VS Code (Copilot)" in report.not_found                    # a shared file alone is not an install
+    assert "MU001" in rules(report, "Copilot CLI")
+    assert [p.name for p in agent(report, "Copilot CLI").providers] == ["DeepSeek"]
+    cline = agent(report, "Cline")
+    assert servers("Cline") == ["db"] and cline.credential == CRED_PRESENT
+    assert agent(report, "Kiro").credential == CRED_PRESENT
+    assert agent(report, "Qwen Code").credential == CRED_PRESENT      # the .env beside an expired OAuth file
+    text = json.dumps(report.to_dict()) + render_text(report, verbose=True) + render_html(report)
+    for secret in SECRETS.values():
+        assert secret not in text
