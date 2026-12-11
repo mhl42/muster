@@ -38,6 +38,13 @@ def tool_cell(agent: Agent, tool: str, missing: str = "-") -> str:
     return missing
 
 
+def tools_sentence(tools: dict[str, str]) -> str:
+    """One line on the three optional tools, the same in the terminal and on the page."""
+    if not tools:
+        return "Optional tools: not used (--no-tools)."
+    return "Optional tools: " + ", ".join(f"{name} {version}" for name, version in tools.items()) + "."
+
+
 def version_cell(agent: Agent) -> str:
     if not agent.version:
         return "unknown"
@@ -109,9 +116,11 @@ def render_text(report: Report, verbose: bool = False) -> str:
         out += ["From the other tools" + ("" if verbose else " (--verbose lists each finding)")] + tool_lines + [""]
 
     missing = [name for name, v in report.tools.items() if v == "not installed"]
+    tools_line = tools_sentence(report.tools)
     if missing:
-        out += [_wrap(f"Not installed: {', '.join(missing)}. The CONFIG, HISTORY and FILES columns are thinner "
-                      "without them. `pip install 'agent-muster[tools]'` adds them.", ""), ""]
+        tools_line += (" The CONFIG, HISTORY and FILES columns are thinner without them. "
+                       "`pip install 'agent-muster[tools]'` adds them.")
+    out += [_wrap(tools_line, ""), ""]
     if verbose:
         for a in report.agents:
             out.append(f"{a.name} ({a.vendor}; layout known from {a.basis})")

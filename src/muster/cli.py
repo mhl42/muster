@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
+import time
 import webbrowser
 from pathlib import Path
 
@@ -14,6 +16,39 @@ from .model import Severity
 from .page import render_html
 from .report import render_text
 from .scan import RULES, Options, run
+
+
+class _Ticker:
+    """One line on standard error that says what is being read. Shown only on a terminal, and wiped when done,
+    so a pipe, a file or a CI log gets the report and nothing else."""
+
+    def __init__(self, stream=None, quiet: bool = False):
+        self.stream = stream if stream is not None else sys.stderr
+        self.live = not quiet and bool(getattr(self.stream, "isatty", lambda: False)())
+        self._drawn = 0.0
+        self._last = ""
+
+    def __call__(self, text: str, done: int, total: int) -> None:
+        if not self.live:
+            return
+        now = time.monotonic()
+        if done < total and now - self._drawn < 0.05:   # at most twenty redraws a second
+            return
+        self._drawn = now
+        line = f"muster: {text} ({done}/{total})"
+        try:
+            width = max(20, shutil.get_terminal_size().columns - 1)
+        except Exception:  # noqa: BLE001
+            width = 79
+        self._last = line[:width]
+        self.stream.write("\r\x1b[2K" + self._last)
+        self.stream.flush()
+
+    def clear(self) -> None:
+        if self.live and self._last:
+            self.stream.write("\r\x1b[2K")
+            self.stream.flush()
+            self._last = ""
 
 
 def _common(p: argparse.ArgumentParser) -> None:
@@ -26,6 +61,8 @@ def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--check-updates", action="store_true",
                    help="ask the npm and PyPI registries for the latest version of each agent found. "
                         "This is the only time muster uses the network; it sends public package names")
+    p.add_argument("-q", "--quiet", action="store_true",
+                   help="do not show the progress line (it only ever shows on a terminal, on standard error)")
     p.add_argument("--run-version", action="store_true",
                    help="run `<agent> --version` when the version is not on disk. This starts the agent's program")
 
@@ -91,11 +128,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         from .server import Server
         try:
-            server = Server(lambda: run(ctx, opts), args.port)
+            server = Server(lambda progress: run(ctx, opts, progress), args.port)
         except OSError as exc:
             raise SystemExit(f"muster: could not listen on 127.0.0.1:{args.port} ({exc.strerror or exc})")
-        print(f"muster is showing the roll at\n\n  {server.url}\n\nOnly this machine can reach it. Ctrl-C stops it.",
-              file=sys.stderr)
+        print(f"muster is showing the roll at\n\n  {server.url}\n\nOnly this machine can reach it. Ctrl-C stops it.\n"
+              "The first reading has started; the page shows how far it has got.", file=sys.stderr)
+        server.start_reading()
         if not args.no_open:
             try:
                 webbrowser.open(server.url)
@@ -109,7 +147,11 @@ def main(argv: list[str] | None = None) -> int:
             server.server_close()
         return 0
 
-    report = run(ctx, opts)
+    ticker = _Ticker(quiet=args.quiet)
+    try:
+        report = run(ctx, opts, ticker)
+    finally:
+        ticker.clear()
     if args.command == "report":
         text = render_html(report) if args.format == "html" else json.dumps(report.to_dict(), indent=2) + "\n"
         if args.output:

@@ -33,7 +33,31 @@ muster            # the roll call in your terminal
 muster serve      # the same, as a local page with drill-downs
 ```
 
-Leave out `[tools]` to install muster alone. Don't panic at the first run. Most machines have more agents on them than their owner expects.
+Don't panic at the first run. Most machines have more agents on them than their owner expects.
+
+## Dependencies
+
+muster needs Python 3.11 or later and nothing else. It has no required packages.
+
+Three tools are optional. muster calls each one when it is installed and carries on without it when it is not:
+
+| Optional tool | What it adds | Without it |
+|---|---|---|
+| [shrapnel](https://github.com/mhl42/shrapnel) | Config findings: what each agent may do without asking | Config shows muster's own findings only |
+| [blackbox](https://github.com/mhl42/blackbox) | History: what the newest sessions did | History shows a count of logged sessions |
+| [subtext](https://github.com/mhl42/subtext) | Files: hidden instructions in the files agents load | Files shows `-` |
+
+The `[tools]` extra in the install line above brings all three. They are listed in `pyproject.toml` under `[project.optional-dependencies]`, as git addresses, because none of them is on PyPI yet. Leave `[tools]` out to install muster alone, or pass `--no-tools` to skip them for one run.
+
+Every report says which of the three it used and at which version: a line under the terminal table, and a line under the heading of the page.
+
+## While it reads
+
+A reading takes from under a second to a minute or more. The session logs blackbox reads and the instruction files subtext reads take the longest; `--sessions 0` or `--no-tools` make it quick.
+
+- In a terminal, one line on standard error says what is being read and how far it has got. It is wiped when the report prints. It does not appear in a pipe, a file or a CI log, and `--quiet` turns it off.
+- The local page shows a progress bar and the current step, and reloads itself each second until the roll is ready. This uses a plain refresh tag. The page still has no script.
+- `--verbose` and the page footer end with the time each part took.
 
 ## What it looks like
 
@@ -70,6 +94,8 @@ Findings
 From the other tools (--verbose lists each finding)
   shrapnel Claude Code: 3 low
   shrapnel Codex: 1 high, 2 low
+
+Optional tools: shrapnel 0.3.0, blackbox 0.1.0, subtext 0.2.0.
 
 20 other agents looked for and not found. --verbose lists them and shows the evidence behind each row.
 

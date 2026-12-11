@@ -7,6 +7,9 @@ A security tool that opens a web server has to be careful about it. This one:
 - answers only when the Host header names this machine and this port, which stops DNS rebinding;
 - answers GET and HEAD only, and has no action that changes anything;
 - sends a content security policy that allows no script and no outside load.
+
+Reading a machine can take a while, so the reading runs on its own thread. Until it is done the page
+shows how far it has got and reloads itself each second, by a plain refresh tag, still with no script.
 """
 
 from __future__ import annotations
@@ -23,10 +26,15 @@ from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 from .model import Report
-from .page import CSP, render_html
+from .page import CSP, render_html, render_wait
 
 COOKIE = "muster"
 _CACHE_SECONDS = 3.0
+_GRACE_SECONDS = 0.3   # a reading this quick is shown at once, with no waiting page in between
+
+
+class ScanFailed(Exception):
+    """The reading raised. The message is the exception's type name only, never its text."""
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -85,10 +93,19 @@ class _Handler(BaseHTTPRequestHandler):
                 "Location": url.path or "/",
                 "Set-Cookie": f"{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/"})
         if url.path == "/":
-            report = self.server.report()  # type: ignore[attr-defined]
+            try:
+                report = self.server.report(wait=_GRACE_SECONDS)  # type: ignore[attr-defined]
+            except ScanFailed as exc:
+                return self._send(HTTPStatus.INTERNAL_SERVER_ERROR, f"muster could not read this machine: {exc}\n".encode())
+            if report is None:
+                page = render_wait(*self.server.progress())  # type: ignore[attr-defined]
+                return self._send(HTTPStatus.OK, page.encode("utf-8"), "text/html; charset=utf-8")
             return self._send(HTTPStatus.OK, render_html(report, live=True).encode("utf-8"), "text/html; charset=utf-8")
         if url.path == "/report.json":
-            report = self.server.report()  # type: ignore[attr-defined]
+            try:
+                report = self.server.report()  # type: ignore[attr-defined]
+            except ScanFailed as exc:
+                return self._send(HTTPStatus.INTERNAL_SERVER_ERROR, f"muster could not read this machine: {exc}\n".encode())
             return self._send(HTTPStatus.OK, (json.dumps(report.to_dict(), indent=2) + "\n").encode("utf-8"),
                               "application/json; charset=utf-8")
         return self._send(HTTPStatus.NOT_FOUND, b"Not found.\n")
@@ -105,20 +122,69 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, scan: Callable[[], Report], port: int = 0):
+    def __init__(self, scan: Callable[..., Report], port: int = 0):
+        """`scan` takes one argument, a progress listener `(text, done, total)`, and returns the report."""
         super().__init__(("127.0.0.1", port), _Handler)
         self.token = secrets.token_urlsafe(32)
         self._scan = scan
         self._lock = threading.Lock()
-        self._cached: tuple[float, Report] | None = None
+        self._report: Report | None = None
+        self._read_at = 0.0
+        self._unseen = False          # a finished reading nobody has been shown yet is never thrown away
+        self._thread: threading.Thread | None = None
+        self._failure: str | None = None
+        self._step: tuple[str, int, int] = ("", 0, 1)
+        self._began = 0.0
 
-    def report(self) -> Report:
-        """Read the machine again on each page load, but not more than once every few seconds."""
+    def _note(self, text: str, done: int, total: int) -> None:
+        self._step = (text, done, total)
+
+    def _work(self) -> None:
+        try:
+            report = self._scan(self._note)
+        except Exception as exc:  # noqa: BLE001 - shown to the user as a type name; the text could hold a path
+            with self._lock:
+                self._failure = type(exc).__name__
+            return
         with self._lock:
-            now = time.monotonic()
-            if self._cached is None or now - self._cached[0] > _CACHE_SECONDS:
-                self._cached = (now, self._scan())
-            return self._cached[1]
+            self._report, self._read_at, self._unseen = report, time.monotonic(), True
+
+    def start_reading(self) -> threading.Thread:
+        """Begin a reading unless one is under way. Returns its thread."""
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._failure = None
+                self._step = ("", 0, 1)
+                self._began = time.monotonic()
+                self._thread = threading.Thread(target=self._work, name="muster-reading", daemon=True)
+                self._thread.start()
+            return self._thread
+
+    def _current(self) -> Report | None:
+        with self._lock:
+            if self._failure is not None and (self._thread is None or not self._thread.is_alive()):
+                failure, self._failure = self._failure, None
+                raise ScanFailed(failure)
+            fresh = self._report is not None and (self._unseen or time.monotonic() - self._read_at <= _CACHE_SECONDS)
+            if fresh:
+                self._unseen = False
+                return self._report
+            return None
+
+    def report(self, wait: float | None = None) -> Report | None:
+        """The report, read again when the last one is more than a few seconds old.
+
+        With `wait` set, give up after that many seconds and return None; the reading carries on.
+        """
+        report = self._current()
+        if report is not None:
+            return report
+        self.start_reading().join(wait)
+        return self._current()
+
+    def progress(self) -> tuple[str, int, int, float]:
+        text, done, total = self._step
+        return text, done, total, max(0.0, time.monotonic() - self._began)
 
     @property
     def url(self) -> str:

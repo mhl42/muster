@@ -13,7 +13,8 @@ from html import escape as e
 
 from .logo import LOGO_SVG
 from .model import Agent, Report
-from .report import (CAVEAT, config_counts, counts_text, history_cell, providers_cell, tool_cell, version_cell)
+from .report import (CAVEAT, config_counts, counts_text, history_cell, providers_cell, tool_cell, tools_sentence,
+                     version_cell)
 from .scan import RULES, credential_label
 from .tools import SEVERITIES
 
@@ -54,6 +55,7 @@ dt{font-size:11px;font-weight:500;letter-spacing:.14em;text-transform:uppercase;
 dd{margin:0;min-width:0;overflow-wrap:anywhere}
 ul{margin:0;padding-left:18px}
 li{margin:3px 0}
+progress{display:block;width:min(420px,100%);height:8px;margin:18px 0 10px;accent-color:var(--ink)}
 footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line)}
 @media (max-width:640px){dl{grid-template-columns:1fr}body{padding:24px 14px 56px}}
 """
@@ -135,6 +137,18 @@ def _agent_detail(report: Report, a: Agent) -> str:
     return f'<details id="{e(a.id)}"><summary>{summary}</summary>{body}</details>'
 
 
+_THIN = {"shrapnel": "Config", "blackbox": "History", "subtext": "Files"}
+
+
+def _thin_sentence(tools: dict[str, str]) -> str:
+    """Which columns lose detail because an optional tool is not installed."""
+    columns = [_THIN[name] for name, version in tools.items() if version == "not installed" and name in _THIN]
+    if not columns:
+        return " All three are optional." if tools else ""
+    named = columns[0] if len(columns) == 1 else ", ".join(columns[:-1]) + " and " + columns[-1]
+    return f" All three are optional. Without the missing ones the {named} column{'s are' if len(columns) > 1 else ' is'} thinner."
+
+
 def _provider_matrix(report: Report) -> str:
     names: list[str] = []
     for a in report.agents:
@@ -155,6 +169,25 @@ def _provider_matrix(report: Report) -> str:
     return "".join(out)
 
 
+def render_wait(step: str, done: int, total: int, seconds: float) -> str:
+    """The page shown while the machine is being read. It reloads itself each second; there is no script."""
+    total = max(total, 1)
+    done = max(0, min(done, total))
+    return "\n".join([
+        "<!DOCTYPE html>", '<html lang="en"><head><meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        f'<meta http-equiv="Content-Security-Policy" content="{e(PAGE_CSP)}">',
+        '<meta name="referrer" content="no-referrer">', '<meta http-equiv="refresh" content="1">',
+        "<title>muster is reading</title>", f"<style>{CSS}</style></head><body>",
+        f"<header><h1>{LOGO_SVG}</h1></header>",
+        '<p class="lead">Calling the roll.</p>',
+        f'<progress value="{done}" max="{total}">{done} of {total}</progress>',
+        f'<p>{e(step[:1].upper() + step[1:]) if step else "Starting"}. Step {done} of {total}, {seconds:.0f} s so far.</p>',
+        '<p class="soft small">This page reloads itself each second and shows the roll when the reading is done. '
+        "Session logs and instruction files take the longest. Nothing is sent anywhere.</p>",
+        "</body></html>"])
+
+
 def render_html(report: Report, live: bool = False) -> str:
     n = len(report.agents)
     worst = next((s for s in SEVERITIES if any(f.severity.value == s for f in report.findings)), "")
@@ -169,6 +202,7 @@ def render_html(report: Report, live: bool = False) -> str:
         + (f", {len(report.findings)} findings, the worst {e(worst)}." if report.findings else ", no findings.") + "</p>",
         f'<p class="soft small">Read {e(report.generated_at)} on {e(report.host)} by muster {e(report.tool_version)}. '
         + ("Reload the page to read again. " if live else "") + "Nothing on this page was sent anywhere.</p>",
+        f'<p class="soft small">{e(tools_sentence(report.tools))}{e(_thin_sentence(report.tools))}</p>',
     ]
     if report.agents:
         parts.append('<h2>The roll</h2><div class="scroll"><table><thead><tr><th>Agent</th><th>Version</th><th>Credential</th>'
@@ -194,10 +228,9 @@ def render_html(report: Report, live: bool = False) -> str:
         parts.append("<h2>Each agent</h2>" + "".join(_agent_detail(report, a) for a in report.agents))
     parts.append('<h2>Not found</h2><p class="soft">' + e(", ".join(report.not_found) or "Every known agent was found.") + "</p>")
     missing = [name for name, v in report.tools.items() if v == "not installed"]
-    tools_line = ", ".join(f"{e(k)} {e(v)}" for k, v in report.tools.items())
     parts.append("<footer class=\"soft small\">"
-                 + (f"<p>Tools: {tools_line}.</p>" if tools_line else "")
-                 + (f"<p>Not installed: {e(', '.join(missing))}. Config, History and Files are thinner without them.</p>" if missing else "")
+                 + (f"<p>Not installed: {e(', '.join(missing))}. They are optional. "
+                    "<code>pip install 'agent-muster[tools]'</code> adds them.</p>" if missing else "")
                  + "".join(f"<p>{e(note)}</p>" for note in report.notes)
                  + "<p>Rules: " + "; ".join(f"<code>{e(k)}</code> {e(v)}" for k, v in RULES.items()) + ".</p>"
                  + "<p>muster reads files. It does not ask a provider whether a credential works, start an agent or an "

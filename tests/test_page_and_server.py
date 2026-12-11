@@ -42,7 +42,7 @@ def test_policy_names_the_stylesheet_by_hash(report):
 
 @pytest.fixture
 def server(report):
-    srv = Server(lambda: report)
+    srv = Server(lambda progress: report)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     yield srv
@@ -109,7 +109,7 @@ def test_read_only(server):
 
 
 def test_a_new_token_every_start(report):
-    a, b = Server(lambda: report), Server(lambda: report)
+    a, b = Server(lambda progress: report), Server(lambda progress: report)
     try:
         assert a.token != b.token
     finally:
@@ -127,3 +127,71 @@ def test_logo_is_inline_and_needs_no_policy_exception():
         assert banned not in lowered, banned
     assert LOGO_SVG.count("#F5C518") == 1 and "#0E1116" not in LOGO_SVG
     assert "'unsafe-inline'" not in PAGE_CSP
+
+
+def test_waiting_page_reloads_itself_without_script():
+    from muster.page import render_wait
+
+    page = render_wait("looking for <b>Codex</b>", 7, 33, 2.4)
+    assert '<meta http-equiv="refresh" content="1">' in page
+    assert '<progress value="7" max="33">' in page and "Step 7 of 33" in page
+    assert "&lt;b&gt;Codex" in page and "<b>" not in page
+    assert "<script" not in page.lower() and f"<style>{CSS}</style>" in page
+    assert '<progress value="1" max="1">' in render_wait("", 5, 0, 0)
+
+
+def test_a_slow_reading_shows_progress_then_the_roll(report):
+    release = threading.Event()
+    calls = []
+
+    def slow(progress):
+        calls.append(1)
+        progress("blackbox is reading Codex session 2 of 5", 31, 33)
+        assert release.wait(5)
+        return report
+
+    srv = Server(slow)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        cookie = f"muster={srv.token}"
+        for _ in range(2):   # a reload while reading does not start a second reading
+            response, body = ask(srv, "/", cookie=cookie)
+            assert response.status == 200 and "Calling the roll" in body
+            assert "Blackbox is reading Codex session 2 of 5. Step 31 of 33" in body
+            assert response.getheader("Content-Security-Policy") == CSP
+        release.set()
+        response, body = ask(srv, "/report.json", cookie=cookie)
+        assert response.status == 200 and '"tool_version"' in body
+        response, body = ask(srv, "/", cookie=cookie)
+        assert "The roll" in body and "Calling the roll" not in body
+        assert calls == [1]
+    finally:
+        release.set()
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_a_finished_reading_is_shown_even_when_the_reload_comes_late(report, monkeypatch):
+    import muster.server as server_module
+
+    monkeypatch.setattr(server_module, "_CACHE_SECONDS", 0.0)
+    srv = Server(lambda progress: report)
+    try:
+        srv.start_reading().join()
+        assert srv.report(wait=0) is report      # unseen, so shown although it is "old"
+    finally:
+        srv.server_close()
+
+
+def test_a_failed_reading_names_the_error_type_only():
+    def broken(progress):
+        raise RuntimeError("/home/someone/.secret-path")
+
+    srv = Server(broken)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        response, body = ask(srv, "/", cookie=f"muster={srv.token}")
+        assert response.status == 500 and "RuntimeError" in body and "secret-path" not in body
+    finally:
+        srv.shutdown()
+        srv.server_close()

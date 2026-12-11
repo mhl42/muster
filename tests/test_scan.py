@@ -223,3 +223,55 @@ def test_layouts_confirmed_from_vendor_docs(ctx, home):
     text = json.dumps(report.to_dict()) + render_text(report, verbose=True) + render_html(report)
     for secret in SECRETS.values():
         assert secret not in text
+
+
+def test_progress_counts_up_to_the_total_and_never_stops_the_roll(ctx):
+    seen = []
+    report = run(ctx, OFF, lambda text, done, total: seen.append((text, done, total)))
+    totals = {total for _, _, total in seen}
+    assert len(totals) == 1 and seen[-1][1] == seen[-1][2] == totals.pop()
+    assert [done for _, done, _ in seen] == sorted(done for _, done, _ in seen)
+    assert any(text == "looking for Codex" for text, _, _ in seen)
+    assert any(note.startswith("read in ") for note in report.notes)
+
+    def broken(text, done, total):
+        raise RuntimeError("display fell over")
+
+    assert len(run(ctx, OFF, broken).agents) == len(report.agents)
+
+
+def test_progress_line_shows_on_a_terminal_only(ctx, capsys):
+    import io
+
+    from muster.cli import _Ticker, main
+
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+
+    stream = Terminal()
+    ticker = _Ticker(stream)
+    ticker("looking for Codex", 3, 30)
+    assert "muster: looking for Codex (3/30)" in stream.getvalue()
+    ticker.clear()
+    assert stream.getvalue().endswith("\r\x1b[2K")
+    for silent in (_Ticker(io.StringIO()), _Ticker(Terminal(), quiet=True)):
+        silent("looking for Codex", 3, 30)
+        silent.clear()
+        assert silent.stream.getvalue() == ""
+
+    assert main(["--home", str(ctx.home), "--no-tools"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == "" and "Optional tools: not used (--no-tools)." in captured.out
+
+
+def test_optional_tools_are_named_with_their_state(ctx):
+    from muster.page import render_html
+    from muster.report import render_text
+
+    report = run(ctx, OFF)
+    report.tools = {"shrapnel": "0.3.0", "blackbox": "not installed", "subtext": "not installed"}
+    text, page = render_text(report), render_html(report)
+    line = "Optional tools: shrapnel 0.3.0, blackbox not installed, subtext not installed."
+    assert line in text.replace("\n", " ") and "agent-muster[tools]" in text
+    assert line in page and "the History and Files columns are thinner" in page
