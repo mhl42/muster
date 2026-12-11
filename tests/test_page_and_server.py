@@ -80,7 +80,7 @@ def test_token_becomes_a_cookie_then_the_page_shows(server):
     cookie = response.getheader("Set-Cookie")
     assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
     response, body = ask(server, "/", cookie=cookie.split(";")[0])
-    assert response.status == 200 and "<h1>muster</h1>" in body
+    assert response.status == 200 and '<h1><svg class="logo"' in body
     assert response.getheader("Content-Security-Policy") == CSP
     assert response.getheader("X-Content-Type-Options") == "nosniff"
     assert response.getheader("X-Frame-Options") == "DENY"
@@ -115,3 +115,15 @@ def test_a_new_token_every_start(report):
     finally:
         a.server_close()
         b.server_close()
+
+
+def test_logo_is_inline_and_needs_no_policy_exception():
+    from muster.logo import LOGO_SVG
+    from muster.page import PAGE_CSP
+
+    assert LOGO_SVG.startswith('<svg class="logo"') and LOGO_SVG.endswith("</svg>")
+    lowered = LOGO_SVG.lower()
+    for banned in ("style=", "<style", "<script", "href", "url(", "<image", "<use", " on"):
+        assert banned not in lowered, banned
+    assert LOGO_SVG.count("#F5C518") == 1 and "#0E1116" not in LOGO_SVG
+    assert "'unsafe-inline'" not in PAGE_CSP

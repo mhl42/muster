@@ -11,6 +11,7 @@ import base64
 import hashlib
 from html import escape as e
 
+from .logo import LOGO_SVG
 from .model import Agent, Report
 from .report import (CAVEAT, config_counts, counts_text, history_cell, providers_cell, tool_cell, version_cell)
 from .scan import RULES, credential_label
@@ -23,8 +24,8 @@ CSS = """
 html{background:var(--paper);color:var(--ink);font:400 15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
 body{margin:0 auto;max-width:1180px;padding:40px 24px 72px}
 header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:8px}
-.mark{display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--gold);transform:translateY(-1px)}
-h1{font-size:30px;font-weight:800;letter-spacing:-.045em;margin:0}
+h1{margin:0 0 0 -16px;line-height:0}
+.logo{display:block;height:84px;width:auto;color:var(--ink)}
 .tag{font-size:11px;font-weight:500;letter-spacing:.22em;text-transform:uppercase;color:var(--soft)}
 h2{font-size:19px;font-weight:700;letter-spacing:-.02em;margin:44px 0 12px}
 h3{font-size:15px;font-weight:700;margin:0}
@@ -163,7 +164,7 @@ def render_html(report: Report, live: bool = False) -> str:
         f'<meta http-equiv="Content-Security-Policy" content="{e(PAGE_CSP)}">',
         '<meta name="referrer" content="no-referrer">',
         "<title>muster</title>", f"<style>{CSS}</style></head><body>",
-        '<header><span class="mark"></span><h1>muster</h1><span class="tag">Agent roll call</span></header>',
+        f"<header><h1>{LOGO_SVG}</h1></header>",
         f'<p class="lead">{n} agent{"s" if n != 1 else ""} found on this machine'
         + (f", {len(report.findings)} findings, the worst {e(worst)}." if report.findings else ", no findings.") + "</p>",
         f'<p class="soft small">Read {e(report.generated_at)} on {e(report.host)} by muster {e(report.tool_version)}. '
