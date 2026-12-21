@@ -161,6 +161,7 @@ POINTER = re.compile(
     r"|\$?\{\{ ?[A-Za-z_][A-Za-z0-9_.]* ?\}\}"                # {{ name }}, ${{ secrets.NAME }}
     r"|op://[A-Za-z0-9_.\-@#%+]+/[A-Za-z0-9_.\-@#%+]+(?:/[A-Za-z0-9_.\-@#%+]+)+"   # op://vault/item/field
     r")$")
+_POINTER_AT_START = re.compile(POINTER.pattern.removesuffix("$"))     # the same at the start of a longer string
 # `name: value` or `name=value` under a secret-sounding name, wherever it sits in a string: a JSON blob given as
 # one argument, a PowerShell hash table, a connection string. A value without quotes runs to the next space,
 # quote, `;` or `&`, so that nothing of it is left behind. Every repeat is bounded, to keep the pattern linear.
@@ -180,6 +181,11 @@ _QUOTED_PAIR = re.compile(r"(?P<open>[\"'])(?P<name>[A-Za-z0-9_.\-]{1,40})(?P=op
 _CLOSING = re.compile(r"[}\]),]+$")
 # `user:password@tcp(host:3306)/db`, as Go's database drivers write an address. It has no `://` in it.
 _DSN = re.compile(r"(?<![A-Za-z0-9_.\-/:@])([A-Za-z0-9_.\-]{1,64}):([^\s\"']{1,400})@(?=(?:tcp[46]?|udp|unix|unixgram)\()")
+# The same with an `@` in the user, as a managed database names one (`admin@myserver`), or with no user at all. The
+# pattern above cannot read either. It runs first, and this one reads what it left, so nothing it hides is shown.
+_DSN_USER = re.compile(r"(?<![A-Za-z0-9_.\-/:@])([A-Za-z0-9_.\-]{0,64}@[A-Za-z0-9_.\-@]{0,64})?"
+                       r":([^\s\"']{1,400})@(?=(?:tcp[46]?|udp|unix|unixgram)\()")
+_ANOTHER_ADDRESS = re.compile(r"@(?:tcp[46]?|udp|unix|unixgram)\(")     # where an address ends and its host begins
 # A command line cut into words and the spaces between them. Quotes inside a word belong to it, as in a shell.
 _SPACE = re.compile(r"\s")
 _LINE_GOES_ON = re.compile(r"\\\r?\n")
@@ -479,12 +485,27 @@ def _scrub_inside(text: str) -> tuple[str, bool]:
         nonlocal hit
         if is_pointer(m.group(2)) or m.group(2) == REDACTED:
             return m.group(0)
+        # `admin@srv:${env:NAME}@tcp(...)`: what looks like a user and a password, `env:NAME}`, begins inside a
+        # pointer. With the `${`, `{` or `$` before it, it is the pointer, and a pointer is shown whole. It is one
+        # only when the password ends with it or its host follows it (`@tcp(`): `$env:NAME-x@tcp(` and
+        # `$env:NAME@part@tcp(` are passwords that start like a pointer, and are hidden. After a host, what follows
+        # up to the last `@` is a second address, and its password is hidden as a password is.
+        before = m.string[max(0, m.start() - 2):m.start()]
+        for head in (before, before[1:]):
+            pointer = _POINTER_AT_START.match(head + m.group(0)[:-1])
+            if head and pointer and pointer.end() > len(head):
+                inside, rest = m.group(0)[:pointer.end() - len(head)], m.group(0)[pointer.end() - len(head):-1]
+                if not rest:
+                    return m.group(0)
+                if _ANOTHER_ADDRESS.match(rest):
+                    hit = hit or (len(rest) >= 3 and not INDIRECT.match(rest))
+                    return f"{inside}{REDACTED}@"
         hit = hit or (len(m.group(2)) >= 3 and not INDIRECT.match(m.group(2)))
-        return f"{m.group(1)}:{REDACTED}@"
+        return f"{m.group(1) or ''}:{REDACTED}@"
 
     text = _URL.sub(url, text)
     if "@" in text and "(" in text:                             # the pattern is slow on text with neither in it
-        text = _DSN.sub(dsn, text)
+        text = _DSN_USER.sub(dsn, _DSN.sub(dsn, text))
     text, in_pair = _scrub_pairs(text)
     text = SECRET_INSIDE.sub(shape, text)
     text, in_scheme = _scrub_schemes(text)

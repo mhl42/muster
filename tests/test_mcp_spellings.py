@@ -4,6 +4,7 @@ for each, with the neighbours that must read as they did."""
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -16,6 +17,7 @@ from muster.scan import Options, run
 PAD = "kkiGA6YEC3cK" + "+MeCUAGd7Nzvm" + "/Ue4XkYN7tWvdN" + "="     # base64 with its padding: no known shape
 HEAD, TAIL = "Xk9mP2vQ7wLs", "tailLEAK8Qz"                         # a value with an `=` in the middle of it
 GH = "ghp_" + "aB3" * 12
+V = "Zq7hunterPw9xK"                       # no known shape, and short: only its place says it is a credential
 
 
 # -- 1: an `=` inside the credential ---------------------------------------------------------------------------------
@@ -78,3 +80,73 @@ def test_a_credential_with_an_equals_sign_in_it_reaches_no_output(tmp_path):
         "Credential in plain text for MCP server 'blob' under `args[1]`",
         "Credential in plain text for MCP server 'colon' under `args[0]`",
         "Credential in plain text for MCP server 'text' under `args[1]`"]
+
+
+# -- 2: a database address whose user has an `@` in it, or has no user ---------------------------------------------
+
+ADDRESSES = [
+    ["srv", "--dsn", f"admin@myserver:{V}@tcp(myserver.example.com:3306)/app"],     # as a managed database names a user
+    ["srv", "--dsn", f":{V}@tcp(db.example.com:3306)/app"],
+    ["srv", f"--dsn=admin@myserver:{V}@tcp(db:3306)/app?parseTime=true"],
+    ["srv", f"--dsn=:{V}@unix(/tmp/mysql.sock)/app"],
+    ["env", f"MYSQL_DSN=app@pool@cluster:{V}@tcp4(10.0.0.5:3306)/app", "srv"],
+    ["sh", "-c", f"srv --dsn 'admin@myserver:{V}@tcp(db:3306)/app'"],
+    ["sh", "-c", f"srv --dsn ':{V}@udp(db:9000)/app'"],
+    ["srv", "--config", json.dumps({"dsn": f":{V}@tcp(db:3306)/app"})],
+    ["srv", "--config", json.dumps({"dsn": f"admin@myserver:{V}@tcp(db:3306)/app"})],
+    ["srv", f"root:first1pw@tcp(a:3306)/a,admin@myserver:{V}@tcp(b:3306)/b"],
+    ["srv", "--opts", f"a=b;dsn=:{V}@tcp(db:3306)/app"],
+]
+
+
+@pytest.mark.parametrize("argv", ADDRESSES, ids=[" ".join(a)[:60] for a in ADDRESSES])
+def test_the_password_of_a_database_address_is_hidden_whatever_its_user(argv):
+    """`user:password@tcp(host)/db` was read when the user was made of letters, digits, `_`, `.` and `-`, and at
+    least one of them. `admin@myserver:password@tcp(...)` and `:password@tcp(...)` were printed."""
+    out, hits = scrub_argv(argv)
+    assert V not in " ".join(out) and "first1pw" not in " ".join(out), out
+    assert len(hits) == 1, (out, hits)
+
+
+def test_what_the_address_patterns_leave_alone():
+    assert scrub_argv(["srv", "--dsn", f"admin@myserver:{V}@tcp(db:3306)/app"])[0][2] == f"admin@myserver:{REDACTED}@tcp(db:3306)/app"
+    assert scrub_argv(["srv", "--dsn", f":{V}@tcp(db:3306)/app"])[0][2] == f":{REDACTED}@tcp(db:3306)/app"
+    for argv in (["srv", "user@tcp(db:3306)/app"], ["srv", "--dsn", "@tcp(db:3306)/app"], ["srv", "alice@example.com@tcp(db:3306)/app"],
+                 ["srv", "--dsn", "admin@myserver:${DB_PASSWORD}@tcp(db:3306)/app"], ["srv", "--dsn", ":${DB_PASSWORD}@tcp(db:3306)/app"],
+                 ["srv", "git@github.com:org/repo.git"], ["srv", "--remote", "deploy@host.example.com:/srv/app"],
+                 ["srv", "--to", "a@example.com,b@example.com"], ["srv", "--note", "mail alice@example.com (tcp(1) is fine)"],
+                 ["srv", "--bind", "admin@host:3306", "--upstream", "tcp(db:3306)"], ["srv", f"x=:{V}@tcp"]):
+        assert scrub_argv(argv) == (argv, []), argv
+
+
+@pytest.mark.parametrize("pointer", ["${DB_PASS}", "${DB_PASS:-}", "${env:DB_PASS}", "{env:DB_PASS}", "$env:DB_PASS",
+                                     "${input:db}", "${env:DB_TOKEN}", "{{ db_pass }}"])
+def test_a_pointer_in_the_password_place_of_an_address_is_shown_whole_whatever_the_user(pointer):
+    """As after `root:`, a pointer is shown whole and not reported. After a user with an `@` in it, or after no user,
+    `env:DB_PASS}` inside `${env:DB_PASS}` was read as a user and a password: cut in half, hidden and reported."""
+    for user in ("root", "admin@myserver", "", "+", "@", "a@b@c"):
+        for tail in ("", "?parseTime=true"):
+            argv = ["srv", "--dsn", f"{user}:{pointer}@tcp(db:3306)/app{tail}"]
+            assert scrub_argv(argv) == (argv, []), argv
+
+
+def test_an_address_in_braces_keeps_its_password_hidden():
+    out, hits = scrub_argv(["srv", "{root:" + V + "@tcp(db:3306)/app}"])
+    assert out[1] == "{root:" + REDACTED + "@tcp(db:3306)/app}" and hits == [1]
+    # A pointer, then a second address, after a user no pattern reads: the pointer is shown whole, the rest hidden.
+    out, hits = scrub_argv(["srv", "u" * 65 + ":${env:DB_PASS}@tcp(a)/a,root:" + V + "@tcp(b:3306)/b"])
+    assert out[1] == "u" * 65 + ":${env:DB_PASS}" + REDACTED + "@tcp(b:3306)/b" and hits == [1]
+    # A password that only starts like a pointer is hidden and reported, as before.
+    for password in ("$env:DB_PASS_" + V + "-x", "${env:A}" + V, "$env:PASSabc@" + V, "{env:A}@" + V):
+        for user in ("tenant/admin", "u" * 65):
+            out, hits = scrub_argv(["srv", "--dsn", f"{user}:{password}@tcp(db:3306)/app"])
+            assert V not in out[2] and hits == [2], (out, hits)
+
+
+@pytest.mark.parametrize("unit", [",a@b:c", " :a", '":a', ",:a", ",a:b", "@", "a@", ":", "@:", "a@" * 40 + ":"])
+def test_the_address_patterns_do_not_slow_down_on_a_long_run(unit):
+    for size in (500, 1000, 2000):
+        text = (unit * size)[:size - 8] + "x@tcp(h)"
+        began = time.monotonic()
+        scrub_argv(["srv", text, "sh", "-c", text])
+        assert time.monotonic() - began < 0.5, (unit, size)     # a few milliseconds here; the margin is for a busy machine
