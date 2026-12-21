@@ -149,6 +149,20 @@ def test_a_slug_or_a_uuid_in_brackets_reads_as_it_does_bare(tmp_path, name):
     assert f"~/.codex/config.toml (model_providers[{name}].base_url)" in sources
 
 
+@pytest.mark.parametrize("name", ["[" + SK + "]", SK, "[" + LONG + "]", LONG])
+def test_a_key_as_the_name_of_a_variable_of_an_mcp_server_is_not_shown_and_reported_once(tmp_path, name):
+    """The place of a credential in an MCP entry was named by its key path as it stood, so a key pasted as the name
+    of a variable went out in the title of MU001. The same credential was then reported a second time, because the
+    title of the first report no longer ended in the place named for the server."""
+    home = tmp_path / "home"
+    (home / ".pi" / "agent").mkdir(parents=True)
+    (home / ".pi" / "agent" / "mcp.json").write_text(json.dumps({"mcpServers": {"gw": {"command": "srv", "env": {name: GH}}}}))
+    report = read(home)
+    shown = render_text(report, verbose=True) + render_html(report) + json.dumps(report.to_dict())
+    assert SK not in shown and LONG not in shown and GH not in shown
+    assert [f.title for f in report.findings if f.rule == "MU001"] == ["Credential in plain text under `mcpServers.gw.env.<redacted>`"]
+
+
 @pytest.mark.parametrize("value", ["openai.{}", "openai ({})", "[{}]", "openai@{}", "openai|{}", "key-{}", "a+{}", "<{}>"])
 def test_a_key_that_does_not_start_a_word_is_hidden_and_reported(tmp_path, value):
     shown, titles = outputs_of(codex(tmp_path, f'model_provider = "{value.format(SK)}"\n'))

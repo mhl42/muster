@@ -354,7 +354,7 @@ def find_mcp(ctx: Context, parsed: dict[Path, dict]) -> list[McpServer]:
                 if not url and not command:
                     continue
                 # Where in this entry a credential sits, as a key path inside the entry. Never the value.
-                secrets = {dotted(p) for p, v in walk(spec) if p and is_plain_credential(_last_key(p), v)}
+                secrets = {_key_path(p) for p, v in walk(spec) if p and is_plain_credential(_last_key(p), v)}
                 if url and not command:
                     target, in_url = scrub_endpoint(url, budget)
                     transport = "http"
