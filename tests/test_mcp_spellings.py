@@ -150,3 +150,41 @@ def test_the_address_patterns_do_not_slow_down_on_a_long_run(unit):
         began = time.monotonic()
         scrub_argv(["srv", text, "sh", "-c", text])
         assert time.monotonic() - began < 0.5, (unit, size)     # a few milliseconds here; the margin is for a busy machine
+
+
+# -- 3: a Windows-style flag that is a common word ------------------------------------------------------------------
+
+T = "tok_9f8e7d6c5b4a3f2e1d0c"             # long, with letters and digits: reported after a common word
+
+
+@pytest.mark.parametrize("argv, reported", [
+    (["srv.exe", "/key", V], []), (["srv.exe", "/key", T], [2]), (["srv.exe", "/pw", V], []), (["srv.exe", "/creds", V], []),
+    (["srv.exe", "/license", V], []), (["srv.exe", "/KEY", V], []), (["srv.exe", "/pass", V], []), (["srv.exe", "/key", V, "x"], []),
+    (["srv.exe", "/pw:" + V], []), (["srv.exe", "/key:" + T], [1]), (["srv.exe", "/creds:" + V + "=x"], []),
+    (["cmd", "/c", "srv.exe /key " + V], []), (["cmd", "/c", "srv.exe /license " + T], [2]),
+    (["srv.exe", "/key", "use token=" + T], [2]), (["srv.exe", "/pw:use Bearer " + T], [1]),   # reported as before
+], ids=lambda a: " ".join(a) if isinstance(a, list) and a and isinstance(a[0], str) else None)
+def test_a_windows_style_flag_that_is_a_common_word_hides_its_value(argv, reported):
+    """`--key VALUE`, `--pw VALUE` and `/token VALUE` were hidden, and `/key VALUE`, `/pw VALUE`, `/creds VALUE`,
+    `/license VALUE` and `/pw:VALUE` were printed: the names that are common words want a dash in front of them."""
+    out, hits = scrub_argv(argv)
+    assert V not in " ".join(out) and T not in " ".join(out), out
+    assert hits == reported, (out, hits)
+
+
+def test_a_slash_that_starts_a_path_or_another_switch_is_left_alone():
+    for argv in (["cmd", "/c", "echo hello"], ["cmd", "/k", "srv --port 80"], ["srv", "/key/file", "next"], ["srv", "/keys", "next"],
+                 ["srv", "/keyboard", "us"], ["srv", "/passive", "next"], ["srv", "/p", "next"], ["srv", "/etc/ssl/key.pem", "next"],
+                 ["srv", "/home/me/creds", "next"], ["msbuild", "/p:Configuration=Release", "/t:Build"], ["srv", "/out:C:\\tmp\\a=b"],
+                 ["srv", "/key", "${KEY}"], ["srv", "/pw:${DB_PW}"], ["/key", "next"], ["srv", "/key", "--verbose", "next"]):
+        assert scrub_argv(argv) == (argv, []), argv
+    # A folder named after a common word, and a path after it, read as folders and paths.
+    for argv in (["cp", "/creds", "/backup"], ["docker", "run", "-v", "/creds:/creds:ro", "img"], ["srv", "/license", "/out"],
+                 ["docker", "run", "--volume=/key:/key", "img"], ["sh", "-c", "docker run -v /pw:/pw img"],
+                 ["npx", "-y", "@modelcontextprotocol/server-filesystem", "/pass", "/data"], ["cp", "/creds", "./backup"],
+                 ["cp", "/creds", "../backup"], ["cp", "/creds", "~/backup"], ["docker", "run", "-v", "/key:./key", "img"]):
+        assert scrub_argv(argv) == (argv, []), argv
+    # A word with a slash further in may be base64, and stays hidden after such a word.
+    assert scrub_argv(["srv.exe", "/key", "kkiGA6YEC3cK/MeCUAGd7Nzvm"])[0][2] == REDACTED
+    # A name the rules knew as it is written is read as before: a count after `/tokens:` stays hidden.
+    assert scrub_argv(["srv.exe", "/tokens:5", "/tokens", "5"]) == (["srv.exe", f"/tokens:{REDACTED}", "/tokens", REDACTED], [])

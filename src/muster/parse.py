@@ -215,6 +215,20 @@ def _secret_flag(name: str) -> bool:
                 or _KEY_WORD.search(name) or _AUTH_WORD.search(name) or _WEAK_WORD.search(name))
 
 
+def _with_a_dash(flag: str) -> str:
+    """`/key` read as `-key`. A Windows program takes a flag after a slash, and the common words above want a dash in
+    front: `/key`, `/pw` and `/creds` are read as `-key`, `-pw` and `-creds`. A name the rules know as it is written,
+    such as `/token`, is left as it is."""
+    return "-" + flag[1:] if flag.startswith("/") and not _secret_flag(flag) else flag
+
+
+def _folder_and_path(flag: str, value: str) -> bool:
+    """`cp /creds /backup`, `-v /key:/key:ro`: a word after a slash that is a flag only when read with a dash, and a
+    path after it. That is a folder and a path, and both read as they did before such a word was read as a flag.
+    A path starts with `/`, `./`, `../` or `~/`. A word with a slash further in may be base64, and is not one."""
+    return _with_a_dash(flag) != flag and value.startswith(("/", "./", "../", "~/"))
+
+
 def _weak_name(name: str) -> bool:
     """A name that hides what follows it but is a common word: `--key`, `--auth`, `--sort-key`."""
     return bool(_SECRET_FLAG.match(name) or (_KEY_WORD.search(name) or _AUTH_WORD.search(name) or _WEAK_WORD.search(name))
@@ -599,8 +613,12 @@ def scrub_arg(text: str, depth: int = 0, script: bool = False, header: bool = Tr
             shown, hit = _scrub_inside(value)
         return f"{quote}{name}={shown}{quote}", hit
     colon = _COLON_FLAG.match(inner) if not eq else None
-    if colon and _secret_flag(colon.group(1)) and not colon.group(2).startswith("//"):
-        shown, hit = _in_secret_place(colon.group(1), colon.group(2))   # `--token:VALUE`, as some programs take it
+    if (colon and _secret_flag(_with_a_dash(colon.group(1))) and not colon.group(2).startswith("//")
+            and not _folder_and_path(colon.group(1), colon.group(2))):
+        shown, hit = _in_secret_place(_with_a_dash(colon.group(1)), colon.group(2))   # `--token:VALUE`, `/pw:VALUE`
+        if _with_a_dash(colon.group(1)) != colon.group(1):
+            # `/pw:VALUE`, read by its name only now: reported for all it was reported for when read as text.
+            hit = hit or (scrub_text(inner, depth + 1) if depth < 3 and _SPACE.search(inner) else _scrub_inside(inner))[1]
         return f"{quote}{colon.group(1)}:{shown}{quote}", hit
     if s.startswith("-u") and not s.startswith("--") and len(s) > 2 and (pair := _user_pair(s[2:])) is not None:
         return f"{quote}-u{pair[0]}{quote}", pair[1]            # -uuser:password
@@ -642,10 +660,10 @@ def scrub_arg(text: str, depth: int = 0, script: bool = False, header: bool = Tr
         return f"{quote}{name}={shown}{quote}", hit
     shown, hit = _scrub_inside(inner)
     colon = _COLON_FLAG.match(inner) if eq else None
-    if (colon and _secret_flag(colon.group(1)) and not _NOT_A_SECRET_NAME.search(colon.group(1))
-            and not colon.group(2).startswith("//")):
+    if (colon and _secret_flag(_with_a_dash(colon.group(1))) and not _NOT_A_SECRET_NAME.search(colon.group(1))
+            and not colon.group(2).startswith("//") and not _folder_and_path(colon.group(1), colon.group(2))):
         # `--key:VALUE` with an `=` in the value, under a name the rule for `NAME=value` above does not know.
-        hidden, told = _in_secret_place(colon.group(1), colon.group(2))
+        hidden, told = _in_secret_place(_with_a_dash(colon.group(1)), colon.group(2))
         return f"{quote}{colon.group(1)}:{hidden}{quote}", hit or told
     return quote + shown + quote, hit
 
@@ -849,10 +867,14 @@ def _scrub_argv(parts: list[str], depth: int) -> tuple[list[str], list[int]]:
         waiting, expect = expect, None
         if waiting is not None and waiting[0] == "secret" and _BARE_FLAG.match(inner):
             waiting = None      # `--token --verbose`: a flag where the value should be, so `--token` is a switch here
+        if waiting is not None and waiting[0] == "secret" and _folder_and_path(waiting[1], inner):
+            waiting = None      # `cp /creds /backup`: a folder named after a common word, then a path
         if waiting is not None and (waiting[0] == "secret" or not _FLAG.match(inner)):
             kind, flag = waiting
             if kind == "secret":
-                shown, hit = _in_secret_place(flag, part, strict=depth == 0)
+                shown, hit = _in_secret_place(_with_a_dash(flag), part, strict=depth == 0)
+                if _with_a_dash(flag) != flag:
+                    hit = hit or scrub_arg(part, depth)[1]      # `/key VALUE`: reported for all it was reported for alone
                 if inner.startswith("-"):
                     # A word with a dash in front that is not plainly a flag: `-Q`, `--x9`. It may be the value,
                     # or a flag whose own value comes next. It is hidden, and so is the word after it.
@@ -887,8 +909,8 @@ def _scrub_argv(parts: list[str], depth: int) -> tuple[list[str], list[int]]:
                     expect = ("user", last)
                 elif _secret_flag(last) and not _takes_no_value(last):
                     expect = ("secret", last)
-            elif i > 0 and _SLASH_FLAG.match(inner) and _secret_flag(inner):
-                expect = ("secret", inner)                      # `/token VALUE`, a Windows program's flag
+            elif i > 0 and _SLASH_FLAG.match(inner) and _secret_flag(_with_a_dash(inner)):
+                expect = ("secret", inner)                      # `/token VALUE`, `/key VALUE`, a Windows program's flag
             elif inner.startswith("-") and i > 0:
                 # Other spellings of a flag that takes the next argument: `---token`, `--auth.token`,
                 # `--2fa-token`, `"--token "`, and `--api-key=` or `--token:` with nothing after the sign.
