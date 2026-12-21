@@ -188,3 +188,40 @@ def test_a_slash_that_starts_a_path_or_another_switch_is_left_alone():
     assert scrub_argv(["srv.exe", "/key", "kkiGA6YEC3cK/MeCUAGd7Nzvm"])[0][2] == REDACTED
     # A name the rules knew as it is written is read as before: a count after `/tokens:` stays hidden.
     assert scrub_argv(["srv.exe", "/tokens:5", "/tokens", "5"]) == (["srv.exe", f"/tokens:{REDACTED}", "/tokens", REDACTED], [])
+
+
+# -- 4: NAME=value with a space in the value, under a name that is not one of the strongest ----------------------
+
+WORDS = ["korrekt1a", "Pferd1batt", "Stapel1xx", "zange1Qq"]      # a passphrase of four made-up words
+
+
+@pytest.mark.parametrize("argv", [
+    ["docker", "run", "-e", "PASSPHRASE=" + " ".join(WORDS), "img"], ["docker", "run", "-e", "MYSQL_PWD=" + " ".join(WORDS[:2]), "img"],
+    ["env", "OPENAI_KEY=" + " ".join(WORDS), "srv"], ["env", "GITHUB_AUTH=" + " ".join(WORDS), "srv"], ["srv", "DB_PW=" + " ".join(WORDS)],
+    ["srv", "MY_CREDS=" + "\t".join(WORDS)], ["srv", "$env:PASSPHRASE=" + " ".join(WORDS)],
+    ["srv", "PASSPHRASE=${A} " + " ".join(WORDS[1:])],
+], ids=lambda a: " ".join(a)[:60])
+def test_a_value_with_spaces_under_any_secret_sounding_name_is_hidden_whole(argv):
+    """`DB_PASSWORD=a b c` lost its whole value. Under a name such as `PASSPHRASE` or `MYSQL_PWD` the argument was
+    cut into words, and every word after the first was printed."""
+    out, hits = scrub_argv(argv)
+    for word in WORDS[1:]:
+        assert word not in " ".join(out), out
+    assert hits == [], (out, hits)          # words with spaces between them: hidden, and not reported
+
+
+def test_a_value_with_spaces_is_still_reported_for_what_a_word_of_it_was_reported_for():
+    assert scrub_argv(["docker", "run", "-e", f"PASSPHRASE={T} and more", "img"]) == (
+        ["docker", "run", "-e", f"PASSPHRASE={REDACTED}", "img"], [3])
+    assert scrub_argv(["srv", f'auth="a\\" token="{T}"'])[1] == [1]
+
+
+def test_a_command_line_a_pointer_and_the_names_that_are_not_secret_are_still_cut_into_words():
+    assert scrub_argv(["sh", "-c", "PASSPHRASE=abc srv --port 80"])[0][2] == f"PASSPHRASE={REDACTED} srv --port 80"
+    assert scrub_argv(["sh", "-c", "LICENSE=MIT make all"])[0][2] == f"LICENSE={REDACTED} make all"
+    assert scrub_argv(["srv", "PASSPHRASE=abc"])[0] == ["srv", f"PASSPHRASE={REDACTED}"]
+    assert scrub_argv(["srv", "BASIC_AUTH=Bearer ${TOKEN}"])[0] == ["srv", f"BASIC_AUTH={REDACTED} ${{TOKEN}}"]   # as before
+    for argv in (["docker", "run", "-e", "AUTHOR=Alice Smith", "img"], ["docker", "run", "-e", "KEY=ctrl shift k", "img"],
+                 ["docker", "run", "-e", "MONKEY=two words", "img"], ["docker", "run", "-e", "KEY_FILE=/etc/ssl/my key.pem", "img"],
+                 ["docker", "run", "-e", "TOKENIZER_NAME=a b", "img"], ["srv", "FLAGS=-O2 -g"]):
+        assert scrub_argv(argv) == (argv, []), argv

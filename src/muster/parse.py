@@ -649,6 +649,13 @@ def scrub_arg(text: str, depth: int = 0, script: bool = False, header: bool = Tr
     if depth < 3 and _SPACE.search(inner):
         # Several words in one argument: a script for `sh -c`, or a whole command line in one string.
         shown, hit = scrub_text(inner, depth + 1)
+        variable = name.removeprefix("$env:")
+        if (eq and not script and _ENV_NAME.match(variable) and _secret_name(variable)
+                and not is_pointer(_unquote(value.strip())[1])):
+            # NAME=value under one of the other names (`PASSPHRASE`, `MYSQL_PWD`, `OPENAI_KEY`): the value runs to
+            # the end of the argument too. It is reported for all that a word of it was reported for.
+            hidden, told = _in_secret_place(name, value)
+            return f"{quote}{name}={hidden}{quote}", hit or told
         return quote + shown + quote, hit
     if eq and _ENV_NAME.match(name.removeprefix("$env:")):      # NAME=value, and PowerShell's $env:NAME=value
         if _secret_name(name.removeprefix("$env:")):
