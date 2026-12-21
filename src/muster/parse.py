@@ -107,6 +107,7 @@ _FLAG_AND_SIGN = re.compile(r"^([^=:]*)[=:](.*)$", re.DOTALL)   # a flag, then w
 _COLON_FLAG = re.compile(r"^((?:--?|/)[A-Za-z][A-Za-z0-9_.\-]*):(.+)$", re.DOTALL)   # `--token:VALUE`, `/token:VALUE`
 _SLASH_FLAG = re.compile(r"^/[A-Za-z][A-Za-z0-9_\-]*$")       # `/token VALUE`, as Windows programs take a flag
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_NOT_A_NAME = re.compile(r"[\s\"'{}:]")        # what the text before an `=` holds when it is more than a name
 _HEADER = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_\-]*)\s*:\s*(\S.*)$", re.DOTALL)
 _HEADER_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_\-]*$")
 # Header values that are shown: they say how to talk, not who is talking.
@@ -595,6 +596,11 @@ def scrub_arg(text: str, depth: int = 0, script: bool = False, header: bool = Tr
         # of the argument, spaces included, unless the argument is a command line of its own. A URL with such a
         # word in its query is not one: it is read as a URL below, which drops the whole query.
         shown, hit = _in_secret_place(name, value)
+        if _NOT_A_NAME.search(name):
+            # Text with such a word in it, and not a name. It is shown, so it is read as an argument of its own:
+            # in `{"token": "abc="}`, `Bearer abc=` and `--token:abc=` the `=` is part of the credential.
+            name, inside = scrub_arg(name, depth + 1, header=header) if depth < 3 else _scrub_inside(name)
+            hit = hit or inside
         return f"{quote}{name}={shown}{quote}", hit
     if "://" in inner and not script:
         # A URL, or several in a row. Read as a whole, so that a query with a space in it goes as a whole.
@@ -614,6 +620,12 @@ def scrub_arg(text: str, depth: int = 0, script: bool = False, header: bool = Tr
             shown, hit = _scrub_inside(value)
         return f"{quote}{name}={shown}{quote}", hit
     shown, hit = _scrub_inside(inner)
+    colon = _COLON_FLAG.match(inner) if eq else None
+    if (colon and _secret_flag(colon.group(1)) and not _NOT_A_SECRET_NAME.search(colon.group(1))
+            and not colon.group(2).startswith("//")):
+        # `--key:VALUE` with an `=` in the value, under a name the rule for `NAME=value` above does not know.
+        hidden, told = _in_secret_place(colon.group(1), colon.group(2))
+        return f"{quote}{colon.group(1)}:{hidden}{quote}", hit or told
     return quote + shown + quote, hit
 
 
