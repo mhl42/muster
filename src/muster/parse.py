@@ -177,6 +177,16 @@ _PAIR = re.compile(
 # does not know. The name is tested by _dull_key_name() below.
 _QUOTED_PAIR = re.compile(r"(?P<open>[\"'])(?P<name>[A-Za-z0-9_.\-]{1,40})(?P=open)(?P<sep>\s{0,3}:\s{0,3})"
                           r"(?P<q>[\"'])(?P<quoted>(?:(?!(?P=q)).){1,2000})(?P=q)")
+# The same two, where a backslash keeps a quote inside a quoted value, as JSON writes `{"password": "abc\"def"}`.
+# The value runs to the first quote with no backslash before it. A backslash takes the character after it with it,
+# and a quote or a backslash is taken no other way, so the pattern stays linear.
+_IN_QUOTES = r"(?:(?!(?P=q)).)"
+_IN_QUOTES_ESCAPED = r"(?:\\.|(?!(?P=q)|\\).)"
+_PAIR_ESCAPED = re.compile(_PAIR.pattern.replace(_IN_QUOTES, _IN_QUOTES_ESCAPED), re.IGNORECASE)
+_QUOTED_PAIR_ESCAPED = re.compile(_QUOTED_PAIR.pattern.replace(_IN_QUOTES, _IN_QUOTES_ESCAPED))
+_ESCAPED_QUOTE = re.compile(r"\\[\"']")
+# A hidden value with text right after its closing quote: what that reading leaves when the quote did end the value.
+_GLUED = re.compile(re.escape(REDACTED) + r"[\"'][^\s,;})\]]")
 # What closes a JSON object or list after a value without quotes: `{"tokens": 5}`.
 _CLOSING = re.compile(r"[}\]),]+$")
 # `user:password@tcp(host:3306)/db`, as Go's database drivers write an address. It has no `://` in it.
@@ -462,7 +472,17 @@ def _scrub_pairs(text: str) -> tuple[str, bool]:
         hit = hit or found
         return f"{m.group('open')}{m.group('name')}{m.group('open')}{m.group('sep')}{m.group('q')}{REDACTED}{m.group('q')}"
 
-    return _QUOTED_PAIR.sub(quoted_pair, _PAIR.sub(pair, text)), hit
+    shown = _QUOTED_PAIR.sub(quoted_pair, _PAIR.sub(pair, text))
+    if not _ESCAPED_QUOTE.search(text):
+        return shown, hit
+    # A quote with a backslash before it: read the values again to the quote that ends them. That reading is used
+    # only where it shows nothing the first one hid and leaves no text against a closing quote, because a Windows
+    # path ends in a backslash too (`"C:\dir\" x="y"`), and there the first quote after it does end the value.
+    first, told, hit = shown, hit, False
+    again = _QUOTED_PAIR_ESCAPED.sub(quoted_pair, _PAIR_ESCAPED.sub(pair, text))
+    if _shows_more(first, again) or len(_GLUED.findall(again)) > len(_GLUED.findall(first)):
+        return first, told
+    return again, told or hit
 
 
 def _scrub_schemes(text: str) -> tuple[str, bool]:

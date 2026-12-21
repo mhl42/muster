@@ -225,3 +225,43 @@ def test_a_command_line_a_pointer_and_the_names_that_are_not_secret_are_still_cu
                  ["docker", "run", "-e", "MONKEY=two words", "img"], ["docker", "run", "-e", "KEY_FILE=/etc/ssl/my key.pem", "img"],
                  ["docker", "run", "-e", "TOKENIZER_NAME=a b", "img"], ["srv", "FLAGS=-O2 -g"]):
         assert scrub_argv(argv) == (argv, []), argv
+
+
+# -- 5: a quote with a backslash before it, inside a quoted value ---------------------------------------------------
+
+AFTER = "Pferd9battX"
+
+
+@pytest.mark.parametrize("argv", [
+    ["srv", "--config", json.dumps({"password": "korrekt9Q" + '"' + AFTER})],
+    ["srv", "--config", json.dumps({"host": "db", "token": 'a"' + AFTER, "port": 5432})],
+    ["srv", json.dumps({"api_key": AFTER + '"' + AFTER}, separators=(",", ":"))],
+    ["srv", "--config", json.dumps({"key": 'x"' + AFTER})],                       # a common word, in quotes
+    ["srv", "--opts", 'mode=1 password="ab\\" ' + AFTER + ' x"'], ["srv", "--opts", "mode=1 secret='ab\\' " + AFTER + " x'"],
+    ["sh", "-c", "srv --config '" + json.dumps({"password": 'a"' + AFTER}) + "'"],
+], ids=lambda a: " ".join(a)[:60])
+def test_a_quote_with_a_backslash_before_it_does_not_end_a_value(argv):
+    """`{"password": "abc\"def"}` ended the value at the quote with the backslash before it, and printed `def`."""
+    out, _ = scrub_argv(argv)
+    assert AFTER not in " ".join(out), out
+
+
+def test_what_a_backslash_before_a_quote_leaves_alone():
+    # A Windows path ends in a backslash. There the quote after it ends the value, and what follows is read as before.
+    out, hits = scrub_argv(["srv", "--opts", 'mode=1 password="C:\\dir\\" token="' + T + '"'])
+    assert out[2] == f'mode=1 password="{REDACTED}" token="{REDACTED}"' and hits == [2]
+    out, hits = scrub_argv(["srv", "--opts", 'mode=1 pwd="C:\\dir\\" verify="no"'])
+    assert out[2] == f'mode=1 pwd="{REDACTED}" verify="no"' and hits == []
+    for argv in (["srv", "--config", '{"say": "a \\"quoted\\" word"}'], ["srv", "--config", '{"tokenizer": "a\\"b", "x": "y"}'],
+                 ["srv", "--config", '{"password": "${DB_PASSWORD}", "note": "say \\"hi\\""}'], ["srv", "--title", 'He said \\"hi\\"'],
+                 ["srv", "--config", '{"path": "C:\\\\tools\\\\mcp\\\\"}'], ["sh", "-c", 'echo "a\\"b" c']):
+        assert scrub_argv(argv) == (argv, []), argv
+
+
+@pytest.mark.parametrize("unit", ['"password": "\\"', '"password": "\\', '"key": "a\\" ', "password='\\'", "\\"])
+def test_a_run_of_backslashes_and_quotes_does_not_slow_a_value_down(unit):
+    for size in (500, 1000, 2000):
+        text = ('"password": "' + unit * size)[:size]
+        began = time.monotonic()
+        scrub_argv(["srv", text, "sh", "-c", text])
+        assert time.monotonic() - began < 0.5, (unit, size)     # a few milliseconds here; the margin is for a busy machine
