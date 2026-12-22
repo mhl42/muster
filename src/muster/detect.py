@@ -318,6 +318,8 @@ def _scrub_command(command: object, args: object, budget: list[int] | None = Non
     if isinstance(args, list):
         parts += [(f"args[{i}]", str(x)) for i, x in enumerate(args)]
     shown, hits = scrub_argv([text for _, text in parts[:_READ_PARTS]], budget=budget)
+    if budget is not None and len(budget) > 1:
+        budget[1] += len(parts[_READ_PARTS:])
     target = " ".join(shown[:SHOWN_PARTS]) + (" ..." if len(parts) > SHOWN_PARTS else "")
     return target, [parts[i][0] for i in hits]
 
@@ -338,10 +340,13 @@ def _server_maps(data: dict, file_name: str) -> list[dict]:
     return maps
 
 
-def find_mcp(ctx: Context, parsed: dict[Path, dict]) -> list[McpServer]:
+def find_mcp(ctx: Context, parsed: dict[Path, dict], unread: dict[str, int] | None = None) -> list[McpServer]:
+    """The MCP servers of one agent. `unread` is given, by file, how many arguments and URLs were not read in full:
+    a credential in one of them may be missing from the report."""
     servers: list[McpServer] = []
-    budget = [_FULL_READ]
+    budget = [_FULL_READ, 0]
     for path, data in parsed.items():
+        before = budget[1]
         for servers_map in _server_maps(data, path.name):
             for name, spec in servers_map.items():
                 if not isinstance(spec, dict):
@@ -366,6 +371,8 @@ def find_mcp(ctx: Context, parsed: dict[Path, dict]) -> list[McpServer]:
                     secrets.update(in_command)
                 servers.append(McpServer(name=str(name), source=ctx.show(path), transport=transport, target=target,
                                          inline_secret_keys=sorted(secrets)))
+        if unread is not None and budget[1] > before:
+            unread[ctx.show(path)] = budget[1] - before
     return servers
 
 

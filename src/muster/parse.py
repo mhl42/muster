@@ -416,11 +416,18 @@ def scrub_endpoint(url: str, budget: list[int] | None = None) -> tuple[str, bool
         return long
     if budget is not None:
         if len(url) > budget[0]:
+            _count_unread(budget, 1)
             return _long_url(url, whatever_its_length=True)
         budget[0] -= len(url)
     shown, hit = scrub_arg(url)
     shown = _stricter(url, _v010_url(url), shown, lambda text: scrub_arg(text)[0])
     return _stricter(url, _s030_url(url), shown, lambda text: scrub_arg(text)[0]), hit or url_has_secret(url)
+
+
+def _count_unread(budget: list[int], arguments: int) -> None:
+    """A second number in a budget counts what was not read in full, so that a report can say so."""
+    if len(budget) > 1:
+        budget[1] += arguments
 
 
 def url_has_secret(url: str) -> bool:
@@ -856,6 +863,7 @@ def scrub_argv(parts: list[str], depth: int = 0, budget: list[int] | None = None
     `budget` is how many characters of command lines are still to be read in full, shared by the entries of one
     agent. Past it, an argument is only searched for known token shapes, and comes back as its length. Reading in
     full costs more for some shapes of text than for others, and a config file can hold thousands of entries.
+    A second number in it, when there is one, is raised by how many arguments were not read in full.
     """
     full = len(parts)
     if budget is not None and depth == 0:
@@ -867,6 +875,7 @@ def scrub_argv(parts: list[str], depth: int = 0, budget: list[int] | None = None
                 break
             used += cost
         budget[0] = max(0, budget[0] - used)
+        _count_unread(budget, len(parts) - full)
     out, hits = _scrub_argv(parts[:full], depth)
     if depth == 0:          # inside a script the first release showed everything, so there is no floor to hold
         read = parts[:full]
