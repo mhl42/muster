@@ -687,6 +687,9 @@ def scrub_arg(text: str, depth: int = 0, script: bool = False, header: bool = Tr
             shown, hit = _scrub_inside(value)
         return f"{quote}{name}={shown}{quote}", hit
     shown, hit = _scrub_inside(inner)
+    if (eq and _SLASH_FLAG.match(name) and _secret_name(_with_a_dash(name)) and not _folder_and_path(name, value)):
+        hidden, told = _in_secret_place(_with_a_dash(name), value)     # `/key=VALUE`, `/pw=VALUE`
+        return f"{quote}{name}={hidden}{quote}", hit or told
     colon = _COLON_FLAG.match(inner) if eq else None
     if (colon and _secret_flag(_with_a_dash(colon.group(1))) and not _NOT_A_SECRET_NAME.search(colon.group(1))
             and not colon.group(2).startswith("//") and not _folder_and_path(colon.group(1), colon.group(2))):

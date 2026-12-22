@@ -172,6 +172,18 @@ def test_a_windows_style_flag_that_is_a_common_word_hides_its_value(argv, report
     assert hits == reported, (out, hits)
 
 
+@pytest.mark.parametrize("flag", ["/key", "/KEY", "/pw", "/creds", "/license", "/token"])
+def test_a_windows_style_flag_with_an_equals_sign_hides_its_value(flag):
+    out, hits = scrub_argv(["srv.exe", f"{flag}={T}"])
+    assert out == ["srv.exe", f"{flag}={REDACTED}"] and hits == [1]
+    assert scrub_argv(["srv", f"{flag}=${{KEY}}"]) == (["srv", f"{flag}=${{KEY}}"], [])
+
+
+def test_a_mount_written_with_an_equals_sign_reads_as_two_paths():
+    for argv in (["srv", "/key=/mnt/key"], ["srv", "/creds=./creds"], ["srv", "/keyboard=us"]):
+        assert scrub_argv(argv) == (argv, []), argv
+
+
 def test_a_slash_that_starts_a_path_or_another_switch_is_left_alone():
     for argv in (["cmd", "/c", "echo hello"], ["cmd", "/k", "srv --port 80"], ["srv", "/key/file", "next"], ["srv", "/keys", "next"],
                  ["srv", "/keyboard", "us"], ["srv", "/passive", "next"], ["srv", "/p", "next"], ["srv", "/etc/ssl/key.pem", "next"],
