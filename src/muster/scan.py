@@ -64,7 +64,7 @@ def _mcp_from_shrapnel(ctx: Context, profile, own: list[McpServer]) -> list[McpS
 
 
 def _agent(ctx: Context, h: Harness, opts: Options, findings: list[Finding], shrapnel_profile,
-           shrapnel_result=None) -> Agent | None:
+           shrapnel_result=None, incomplete: list[str] | None = None) -> Agent | None:
     evidence, version, basis = detect.find_install(ctx, h, opts.run_version)
     if not evidence:
         return None
@@ -78,7 +78,12 @@ def _agent(ctx: Context, h: Harness, opts: Options, findings: list[Finding], shr
     own = [(shown, key) for shown, key in plain if not detect._in_mcp(tuple(key.split(".")))]  # MCP keys are not the login
     agent.credential, agent.credentials, cred_keys = detect.find_credentials(ctx, h, parsed, own, opts.now)
     agent.providers = detect.find_providers(ctx, h, parsed, cred_keys)
-    own_servers = agent.mcp_servers = detect.find_mcp(ctx, parsed)
+    own_servers = agent.mcp_servers = detect.find_mcp(ctx, parsed, cut := {})
+    for shown, n in cut.items():
+        if incomplete is not None:
+            incomplete.append(f"{h.name}: {n} argument{'s' if n != 1 else ''} or URL{'s' if n != 1 else ''} of MCP servers "
+                              f"in {shown} {'were' if n != 1 else 'was'} past what muster reads in full, so a credential "
+                              "there may be missing from this report")
     agent.sessions = detect.find_sessions(ctx, h)
     if shrapnel_profile is not None:
         agent.mcp_servers = _mcp_from_shrapnel(ctx, shrapnel_profile, own_servers) or agent.mcp_servers
@@ -190,7 +195,7 @@ def run(ctx: Context, opts: Options | None = None, progress: Progress | None = N
         say(f"looking for {h.name}")
         try:
             agent = _agent(ctx, h, opts, findings, shrapnel_profiles.get(h.shrapnel) if h.shrapnel else None,
-                           shrapnel_results.get(h.shrapnel) if h.shrapnel else None)
+                           shrapnel_results.get(h.shrapnel) if h.shrapnel else None, incomplete)
         except Exception as exc:  # noqa: BLE001 - one agent that cannot be read must not end the roll call
             incomplete.append(f"{h.name} could not be read: {type(exc).__name__}")
             done += 1

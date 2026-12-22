@@ -87,7 +87,7 @@ A reading takes from under a second to a minute or more. The session logs blackb
 From a made-up home folder with ten agents, several of them badly set up:
 
 ```text
-muster 0.2.0: 10 agents found on this machine
+muster 0.3.0: 10 agents found on this machine
 
 AGENT        VERSION  CREDENTIAL                  PROVIDER                      MCP  CONFIG                   HISTORY  FILES
 Claude Code  unknown  none found                  DeepSeek                        0  4 low                    -        clean
@@ -121,7 +121,7 @@ From the other tools (--verbose lists each finding)
   shrapnel Claude Code: 3 low
   shrapnel Codex: 1 high, 2 low
 
-Optional tools: shrapnel 0.4.0, blackbox 0.2.0, subtext 0.3.0.
+Optional tools: shrapnel 0.5.0, blackbox 0.3.0, subtext 0.4.0.
 
 20 other agents looked for and not found. --verbose lists them and shows the evidence behind each row.
 

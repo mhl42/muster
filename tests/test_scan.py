@@ -189,7 +189,7 @@ def test_with_the_three_tools(ctx):
 
 def test_text_report_shape(report):
     text = render_text(report)
-    assert text.startswith("muster 0.2.0: 10 agents found on this machine")
+    assert text.startswith("muster 0.3.0: 10 agents found on this machine")
     assert "does not ask the provider" in text
     line = next(l for l in text.splitlines() if l.startswith("Codex"))
     assert "0.170.0" in line and "present (file)" in line and "DeepSeek" in line

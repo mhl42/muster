@@ -378,3 +378,48 @@ def test_a_path_a_tool_names_in_full_is_shown_from_the_home_folder(tmp_path, mon
     fake_tool(monkeypatch, "shrapnel", context={"ScanContext": lambda **kw: object()}, scan={"run": lambda ctx: report})
     assert read(home, Options(sessions=0)).incomplete == [
         "shrapnel: ~/code/shop/.mcp.json could not be parsed, so what it sets is not in this report"]
+
+
+def pi_home(tmp_path: Path, servers: dict) -> Path:
+    home = tmp_path / "home"
+    (home / ".pi" / "agent").mkdir(parents=True)
+    (home / ".pi" / "agent" / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
+    return home
+
+
+LAST = {"command": "srv", "args": ["--token", "Zq7hunterPw9xK4mT2vBQx01"]}
+
+
+def test_command_lines_past_what_is_read_in_full_are_named(tmp_path, capsys):
+    """Found in review: past half a million characters a plain value after `--token` was not reported, nothing said
+    that it was not read, and `--fail-on` exited 0."""
+    big = {f"s{i}": {"command": "srv", "args": ["x " * 999]} for i in range(300)}
+    home = pi_home(tmp_path, {**big, "last": LAST, "web": {"url": "https://h.example.com/" + "a/" * 900}})
+    report = read(home)
+    assert len(report.incomplete) == 1 and "past what muster reads in full" in report.incomplete[0]
+    assert "~/.pi/agent/mcp.json" in report.incomplete[0] and "Zq7hunter" not in json.dumps(report.to_dict())
+    assert "past what muster" in render_text(report) and "past what muster" in render_html(report)
+    assert main(["--home", str(home), "--no-tools", "--fail-on", "high"]) == 2
+    capsys.readouterr()
+
+
+def test_arguments_past_the_two_thousandth_are_named(tmp_path):
+    report = read(pi_home(tmp_path, {"s": {"command": "srv", "args": ["x"] * 2000 + LAST["args"]}}))
+    assert ["3 arguments or URLs of MCP servers in ~/.pi/agent/mcp.json were past" in line for line in report.incomplete] == [True]
+
+
+def test_command_lines_within_what_is_read_in_full_are_a_whole_reading(tmp_path):
+    report = read(pi_home(tmp_path, {**{f"s{i}": {"command": "srv", "args": ["x " * 999]} for i in range(200)}, "last": LAST}))
+    assert report.incomplete == [] and [f.rule for f in report.findings if f.rule == "MU001"] == ["MU001"]
+
+
+def test_a_project_folder_that_is_a_link_takes_no_place_of_a_session(tmp_path, monkeypatch):
+    """blackbox gives such a folder the current time, so it stood before every session, for as long as it existed."""
+    links = [types.SimpleNamespace(agent="Claude Code", id=f"-code-{i}", paths=[], extra={"problem": "is a link"}) for i in range(2)]
+    refs = [types.SimpleNamespace(agent="Claude Code", id=f"aaaa{i}", paths=[], extra={}) for i in range(3)]
+    session = types.SimpleNamespace(events=[1], problems=[], skipped_lines=0)
+    fake_tool(monkeypatch, "blackbox", sources={"discover": lambda home, environ: links + refs, "parse": lambda ref: session},
+              analyse={"analyse": lambda session: []})
+    report = read(make_home(tmp_path, "{}"), Options(sessions=2))
+    assert report.incomplete == ["blackbox did not read 2 Claude Code project folders that are links out of the agent's own folder"]
+    assert [t.note for a in report.agents for t in a.tools if t.tool == "blackbox"] == ["newest 2 of 3 sessions read"]

@@ -16,7 +16,8 @@ MAX_BYTES = 4_000_000
 REDACTED = "<redacted>"
 
 SECRET_NAME = re.compile(
-    r"(TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CREDENTIAL|BEARER|COOKIE|AUTHORIZATION)",
+    r"(TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CREDENTIAL|BEARER|COOKIE|AUTHORIZATION"
+    r"|ACCOUNT[_-]?KEY$)",      # `AccountKey=` in an Azure connection string. `AccountKeyName` names a key and is not one
     re.IGNORECASE,
 )
 # Key names that match the pattern above and never hold a secret.
@@ -107,6 +108,7 @@ _FLAG_AND_SIGN = re.compile(r"^([^=:]*)[=:](.*)$", re.DOTALL)   # a flag, then w
 _COLON_FLAG = re.compile(r"^((?:--?|/)[A-Za-z][A-Za-z0-9_.\-]*):(.+)$", re.DOTALL)   # `--token:VALUE`, `/token:VALUE`
 _SLASH_FLAG = re.compile(r"^/[A-Za-z][A-Za-z0-9_\-]*$")       # `/token VALUE`, as Windows programs take a flag
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_NOT_A_NAME = re.compile(r"[\s\"'{}:]")        # what the text before an `=` holds when it is more than a name
 _HEADER = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_\-]*)\s*:\s*(\S.*)$", re.DOTALL)
 _HEADER_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_\-]*$")
 # Header values that are shown: they say how to talk, not who is talking.
@@ -160,13 +162,14 @@ POINTER = re.compile(
     r"|\$?\{\{ ?[A-Za-z_][A-Za-z0-9_.]* ?\}\}"                # {{ name }}, ${{ secrets.NAME }}
     r"|op://[A-Za-z0-9_.\-@#%+]+/[A-Za-z0-9_.\-@#%+]+(?:/[A-Za-z0-9_.\-@#%+]+)+"   # op://vault/item/field
     r")$")
+_POINTER_AT_START = re.compile(POINTER.pattern.removesuffix("$"))     # the same at the start of a longer string
 # `name: value` or `name=value` under a secret-sounding name, wherever it sits in a string: a JSON blob given as
 # one argument, a PowerShell hash table, a connection string. A value without quotes runs to the next space,
 # quote, `;` or `&`, so that nothing of it is left behind. Every repeat is bounded, to keep the pattern linear.
 _PAIR = re.compile(
     r"(?<![A-Za-z0-9_.\-])(?P<open>[\"']?)"
     r"(?P<name>[A-Za-z0-9_.\-]{0,40}?(?:token|secret|password|passwd|pwd|passphrase|api[_-]?key|access[_-]?key"
-    r"|private[_-]?key|credential|authorization|cookie|bearer)[A-Za-z0-9_.\-]{0,40})(?P=open)"
+    r"|private[_-]?key|credential|authorization|cookie|bearer|account[_-]?key(?![A-Za-z0-9_.\-]))[A-Za-z0-9_.\-]{0,40})(?P=open)"
     r"(?P<sep>\s{0,3}[:=]\s{0,3})"
     r"(?:(?P<q>[\"'])(?P<quoted>(?:(?!(?P=q)).){0,2000})(?P=q)"
     r"|(?P<bare>\$?\{\{[^{}\n]{1,80}\}\}|[\"']?(?:(?:Bearer|Basic|Token|Digest)\s+)?[^\s\"';&]{1,2000}))",
@@ -175,10 +178,25 @@ _PAIR = re.compile(
 # does not know. The name is tested by _dull_key_name() below.
 _QUOTED_PAIR = re.compile(r"(?P<open>[\"'])(?P<name>[A-Za-z0-9_.\-]{1,40})(?P=open)(?P<sep>\s{0,3}:\s{0,3})"
                           r"(?P<q>[\"'])(?P<quoted>(?:(?!(?P=q)).){1,2000})(?P=q)")
+# The same two, where a backslash keeps a quote inside a quoted value, as JSON writes `{"password": "abc\"def"}`.
+# The value runs to the first quote with no backslash before it. A backslash takes the character after it with it,
+# and a quote or a backslash is taken no other way, so the pattern stays linear.
+_IN_QUOTES = r"(?:(?!(?P=q)).)"
+_IN_QUOTES_ESCAPED = r"(?:\\.|(?!(?P=q)|\\).)"
+_PAIR_ESCAPED = re.compile(_PAIR.pattern.replace(_IN_QUOTES, _IN_QUOTES_ESCAPED), re.IGNORECASE)
+_QUOTED_PAIR_ESCAPED = re.compile(_QUOTED_PAIR.pattern.replace(_IN_QUOTES, _IN_QUOTES_ESCAPED))
+_ESCAPED_QUOTE = re.compile(r"\\[\"']")
+# A hidden value with text right after its closing quote: what that reading leaves when the quote did end the value.
+_GLUED = re.compile(re.escape(REDACTED) + r"[\"'][^\s,;})\]]")
 # What closes a JSON object or list after a value without quotes: `{"tokens": 5}`.
 _CLOSING = re.compile(r"[}\]),]+$")
 # `user:password@tcp(host:3306)/db`, as Go's database drivers write an address. It has no `://` in it.
 _DSN = re.compile(r"(?<![A-Za-z0-9_.\-/:@])([A-Za-z0-9_.\-]{1,64}):([^\s\"']{1,400})@(?=(?:tcp[46]?|udp|unix|unixgram)\()")
+# The same with an `@` in the user, as a managed database names one (`admin@myserver`), or with no user at all. The
+# pattern above cannot read either. It runs first, and this one reads what it left, so nothing it hides is shown.
+_DSN_USER = re.compile(r"(?<![A-Za-z0-9_.\-/:@])([A-Za-z0-9_.\-]{0,64}@[A-Za-z0-9_.\-@]{0,64})?"
+                       r":([^\s\"']{1,400})@(?=(?:tcp[46]?|udp|unix|unixgram)\()")
+_ANOTHER_ADDRESS = re.compile(r"@(?:tcp[46]?|udp|unix|unixgram)\(")     # where an address ends and its host begins
 # A command line cut into words and the spaces between them. Quotes inside a word belong to it, as in a shell.
 _SPACE = re.compile(r"\s")
 _LINE_GOES_ON = re.compile(r"\\\r?\n")
@@ -206,6 +224,20 @@ def _secret_flag(name: str) -> bool:
     narrower than the rule of the first release, which hid whatever followed a flag with such a word in it."""
     return bool(SECRET_NAME.search(name) or _MORE_SECRET_NAMES.search(name) or _SECRET_FLAG.match(name)
                 or _KEY_WORD.search(name) or _AUTH_WORD.search(name) or _WEAK_WORD.search(name))
+
+
+def _with_a_dash(flag: str) -> str:
+    """`/key` read as `-key`. A Windows program takes a flag after a slash, and the common words above want a dash in
+    front: `/key`, `/pw` and `/creds` are read as `-key`, `-pw` and `-creds`. A name the rules know as it is written,
+    such as `/token`, is left as it is."""
+    return "-" + flag[1:] if flag.startswith("/") and not _secret_flag(flag) else flag
+
+
+def _folder_and_path(flag: str, value: str) -> bool:
+    """`cp /creds /backup`, `-v /key:/key:ro`: a word after a slash that is a flag only when read with a dash, and a
+    path after it. That is a folder and a path, and both read as they did before such a word was read as a flag.
+    A path starts with `/`, `./`, `../` or `~/`. A word with a slash further in may be base64, and is not one."""
+    return _with_a_dash(flag) != flag and value.startswith(("/", "./", "../", "~/"))
 
 
 def _weak_name(name: str) -> bool:
@@ -384,11 +416,18 @@ def scrub_endpoint(url: str, budget: list[int] | None = None) -> tuple[str, bool
         return long
     if budget is not None:
         if len(url) > budget[0]:
+            _count_unread(budget, 1)
             return _long_url(url, whatever_its_length=True)
         budget[0] -= len(url)
     shown, hit = scrub_arg(url)
     shown = _stricter(url, _v010_url(url), shown, lambda text: scrub_arg(text)[0])
     return _stricter(url, _s030_url(url), shown, lambda text: scrub_arg(text)[0]), hit or url_has_secret(url)
+
+
+def _count_unread(budget: list[int], arguments: int) -> None:
+    """A second number in a budget counts what was not read in full, so that a report can say so."""
+    if len(budget) > 1:
+        budget[1] += arguments
 
 
 def url_has_secret(url: str) -> bool:
@@ -441,7 +480,17 @@ def _scrub_pairs(text: str) -> tuple[str, bool]:
         hit = hit or found
         return f"{m.group('open')}{m.group('name')}{m.group('open')}{m.group('sep')}{m.group('q')}{REDACTED}{m.group('q')}"
 
-    return _QUOTED_PAIR.sub(quoted_pair, _PAIR.sub(pair, text)), hit
+    shown = _QUOTED_PAIR.sub(quoted_pair, _PAIR.sub(pair, text))
+    if not _ESCAPED_QUOTE.search(text):
+        return shown, hit
+    # A quote with a backslash before it: read the values again to the quote that ends them. That reading is used
+    # only where it shows nothing the first one hid and leaves no text against a closing quote, because a Windows
+    # path ends in a backslash too (`"C:\dir\" x="y"`), and there the first quote after it does end the value.
+    first, told, hit = shown, hit, False
+    again = _QUOTED_PAIR_ESCAPED.sub(quoted_pair, _PAIR_ESCAPED.sub(pair, text))
+    if _shows_more(first, again) or len(_GLUED.findall(again)) > len(_GLUED.findall(first)):
+        return first, told
+    return again, told or hit
 
 
 def _scrub_schemes(text: str) -> tuple[str, bool]:
@@ -478,12 +527,27 @@ def _scrub_inside(text: str) -> tuple[str, bool]:
         nonlocal hit
         if is_pointer(m.group(2)) or m.group(2) == REDACTED:
             return m.group(0)
+        # `admin@srv:${env:NAME}@tcp(...)`: what looks like a user and a password, `env:NAME}`, begins inside a
+        # pointer. With the `${`, `{` or `$` before it, it is the pointer, and a pointer is shown whole. It is one
+        # only when the password ends with it or its host follows it (`@tcp(`): `$env:NAME-x@tcp(` and
+        # `$env:NAME@part@tcp(` are passwords that start like a pointer, and are hidden. After a host, what follows
+        # up to the last `@` is a second address, and its password is hidden as a password is.
+        before = m.string[max(0, m.start() - 2):m.start()]
+        for head in (before, before[1:]):
+            pointer = _POINTER_AT_START.match(head + m.group(0)[:-1])
+            if head and pointer and pointer.end() > len(head):
+                inside, rest = m.group(0)[:pointer.end() - len(head)], m.group(0)[pointer.end() - len(head):-1]
+                if not rest:
+                    return m.group(0)
+                if _ANOTHER_ADDRESS.match(rest):
+                    hit = hit or (len(rest) >= 3 and not INDIRECT.match(rest))
+                    return f"{inside}{REDACTED}@"
         hit = hit or (len(m.group(2)) >= 3 and not INDIRECT.match(m.group(2)))
-        return f"{m.group(1)}:{REDACTED}@"
+        return f"{m.group(1) or ''}:{REDACTED}@"
 
     text = _URL.sub(url, text)
     if "@" in text and "(" in text:                             # the pattern is slow on text with neither in it
-        text = _DSN.sub(dsn, text)
+        text = _DSN_USER.sub(dsn, _DSN.sub(dsn, text))
     text, in_pair = _scrub_pairs(text)
     text = SECRET_INSIDE.sub(shape, text)
     text, in_scheme = _scrub_schemes(text)
@@ -577,8 +641,12 @@ def scrub_arg(text: str, depth: int = 0, script: bool = False, header: bool = Tr
             shown, hit = _scrub_inside(value)
         return f"{quote}{name}={shown}{quote}", hit
     colon = _COLON_FLAG.match(inner) if not eq else None
-    if colon and _secret_flag(colon.group(1)) and not colon.group(2).startswith("//"):
-        shown, hit = _in_secret_place(colon.group(1), colon.group(2))   # `--token:VALUE`, as some programs take it
+    if (colon and _secret_flag(_with_a_dash(colon.group(1))) and not colon.group(2).startswith("//")
+            and not _folder_and_path(colon.group(1), colon.group(2))):
+        shown, hit = _in_secret_place(_with_a_dash(colon.group(1)), colon.group(2))   # `--token:VALUE`, `/pw:VALUE`
+        if _with_a_dash(colon.group(1)) != colon.group(1):
+            # `/pw:VALUE`, read by its name only now: reported for all it was reported for when read as text.
+            hit = hit or (scrub_text(inner, depth + 1) if depth < 3 and _SPACE.search(inner) else _scrub_inside(inner))[1]
         return f"{quote}{colon.group(1)}:{shown}{quote}", hit
     if s.startswith("-u") and not s.startswith("--") and len(s) > 2 and (pair := _user_pair(s[2:])) is not None:
         return f"{quote}-u{pair[0]}{quote}", pair[1]            # -uuser:password
@@ -595,6 +663,13 @@ def scrub_arg(text: str, depth: int = 0, script: bool = False, header: bool = Tr
         # of the argument, spaces included, unless the argument is a command line of its own. A URL with such a
         # word in its query is not one: it is read as a URL below, which drops the whole query.
         shown, hit = _in_secret_place(name, value)
+        if _NOT_A_NAME.search(name):
+            # Text with such a word in it, and not a name. It is shown, so it is read as an argument of its own:
+            # in `{"token": "abc="}`, `Bearer abc=` and `--token:abc=` the `=` is part of the credential.
+            # The value may have text after it (`x password='abc' y`), so it is reported for what a pair in it is too.
+            hit = hit or _scrub_inside(inner)[1]
+            name, inside = scrub_arg(name, depth + 1, header=header) if depth < 3 else _scrub_inside(name)
+            hit = hit or inside
         return f"{quote}{name}={shown}{quote}", hit
     if "://" in inner and not script:
         # A URL, or several in a row. Read as a whole, so that a query with a space in it goes as a whole.
@@ -604,6 +679,13 @@ def scrub_arg(text: str, depth: int = 0, script: bool = False, header: bool = Tr
     if depth < 3 and _SPACE.search(inner):
         # Several words in one argument: a script for `sh -c`, or a whole command line in one string.
         shown, hit = scrub_text(inner, depth + 1)
+        variable = name.removeprefix("$env:")
+        if (eq and not script and _ENV_NAME.match(variable) and _secret_name(variable)
+                and not is_pointer(_unquote(value.strip())[1])):
+            # NAME=value under one of the other names (`PASSPHRASE`, `MYSQL_PWD`, `OPENAI_KEY`): the value runs to
+            # the end of the argument too. It is reported for all that a word of it was reported for.
+            hidden, told = _in_secret_place(name, value)
+            return f"{quote}{name}={hidden}{quote}", hit or told
         return quote + shown + quote, hit
     if eq and _ENV_NAME.match(name.removeprefix("$env:")):      # NAME=value, and PowerShell's $env:NAME=value
         if _secret_name(name.removeprefix("$env:")):
@@ -614,6 +696,15 @@ def scrub_arg(text: str, depth: int = 0, script: bool = False, header: bool = Tr
             shown, hit = _scrub_inside(value)
         return f"{quote}{name}={shown}{quote}", hit
     shown, hit = _scrub_inside(inner)
+    if (eq and _SLASH_FLAG.match(name) and _secret_name(_with_a_dash(name)) and not _folder_and_path(name, value)):
+        hidden, told = _in_secret_place(_with_a_dash(name), value)     # `/key=VALUE`, `/pw=VALUE`
+        return f"{quote}{name}={hidden}{quote}", hit or told
+    colon = _COLON_FLAG.match(inner) if eq else None
+    if (colon and _secret_flag(_with_a_dash(colon.group(1))) and not _NOT_A_SECRET_NAME.search(colon.group(1))
+            and not colon.group(2).startswith("//") and not _folder_and_path(colon.group(1), colon.group(2))):
+        # `--key:VALUE` with an `=` in the value, under a name the rule for `NAME=value` above does not know.
+        hidden, told = _in_secret_place(_with_a_dash(colon.group(1)), colon.group(2))
+        return f"{quote}{colon.group(1)}:{hidden}{quote}", hit or told
     return quote + shown + quote, hit
 
 
@@ -774,6 +865,7 @@ def scrub_argv(parts: list[str], depth: int = 0, budget: list[int] | None = None
     `budget` is how many characters of command lines are still to be read in full, shared by the entries of one
     agent. Past it, an argument is only searched for known token shapes, and comes back as its length. Reading in
     full costs more for some shapes of text than for others, and a config file can hold thousands of entries.
+    A second number in it, when there is one, is raised by how many arguments were not read in full.
     """
     full = len(parts)
     if budget is not None and depth == 0:
@@ -785,6 +877,7 @@ def scrub_argv(parts: list[str], depth: int = 0, budget: list[int] | None = None
                 break
             used += cost
         budget[0] = max(0, budget[0] - used)
+        _count_unread(budget, len(parts) - full)
     out, hits = _scrub_argv(parts[:full], depth)
     if depth == 0:          # inside a script the first release showed everything, so there is no floor to hold
         read = parts[:full]
@@ -816,10 +909,14 @@ def _scrub_argv(parts: list[str], depth: int) -> tuple[list[str], list[int]]:
         waiting, expect = expect, None
         if waiting is not None and waiting[0] == "secret" and _BARE_FLAG.match(inner):
             waiting = None      # `--token --verbose`: a flag where the value should be, so `--token` is a switch here
+        if waiting is not None and waiting[0] == "secret" and _folder_and_path(waiting[1], inner):
+            waiting = None      # `cp /creds /backup`: a folder named after a common word, then a path
         if waiting is not None and (waiting[0] == "secret" or not _FLAG.match(inner)):
             kind, flag = waiting
             if kind == "secret":
-                shown, hit = _in_secret_place(flag, part, strict=depth == 0)
+                shown, hit = _in_secret_place(_with_a_dash(flag), part, strict=depth == 0)
+                if _with_a_dash(flag) != flag:
+                    hit = hit or scrub_arg(part, depth)[1]      # `/key VALUE`: reported for all it was reported for alone
                 if inner.startswith("-"):
                     # A word with a dash in front that is not plainly a flag: `-Q`, `--x9`. It may be the value,
                     # or a flag whose own value comes next. It is hidden, and so is the word after it.
@@ -854,8 +951,8 @@ def _scrub_argv(parts: list[str], depth: int) -> tuple[list[str], list[int]]:
                     expect = ("user", last)
                 elif _secret_flag(last) and not _takes_no_value(last):
                     expect = ("secret", last)
-            elif i > 0 and _SLASH_FLAG.match(inner) and _secret_flag(inner):
-                expect = ("secret", inner)                      # `/token VALUE`, a Windows program's flag
+            elif i > 0 and _SLASH_FLAG.match(inner) and _secret_flag(_with_a_dash(inner)):
+                expect = ("secret", inner)                      # `/token VALUE`, `/key VALUE`, a Windows program's flag
             elif inner.startswith("-") and i > 0:
                 # Other spellings of a flag that takes the next argument: `---token`, `--auth.token`,
                 # `--2fa-token`, `"--token "`, and `--api-key=` or `--token:` with nothing after the sign.

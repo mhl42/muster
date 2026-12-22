@@ -318,6 +318,8 @@ def _scrub_command(command: object, args: object, budget: list[int] | None = Non
     if isinstance(args, list):
         parts += [(f"args[{i}]", str(x)) for i, x in enumerate(args)]
     shown, hits = scrub_argv([text for _, text in parts[:_READ_PARTS]], budget=budget)
+    if budget is not None and len(budget) > 1:
+        budget[1] += len(parts[_READ_PARTS:])
     target = " ".join(shown[:SHOWN_PARTS]) + (" ..." if len(parts) > SHOWN_PARTS else "")
     return target, [parts[i][0] for i in hits]
 
@@ -338,10 +340,13 @@ def _server_maps(data: dict, file_name: str) -> list[dict]:
     return maps
 
 
-def find_mcp(ctx: Context, parsed: dict[Path, dict]) -> list[McpServer]:
+def find_mcp(ctx: Context, parsed: dict[Path, dict], unread: dict[str, int] | None = None) -> list[McpServer]:
+    """The MCP servers of one agent. `unread` is given, by file, how many arguments and URLs were not read in full:
+    a credential in one of them may be missing from the report."""
     servers: list[McpServer] = []
-    budget = [_FULL_READ]
+    budget = [_FULL_READ, 0]
     for path, data in parsed.items():
+        before = budget[1]
         for servers_map in _server_maps(data, path.name):
             for name, spec in servers_map.items():
                 if not isinstance(spec, dict):
@@ -354,7 +359,7 @@ def find_mcp(ctx: Context, parsed: dict[Path, dict]) -> list[McpServer]:
                 if not url and not command:
                     continue
                 # Where in this entry a credential sits, as a key path inside the entry. Never the value.
-                secrets = {dotted(p) for p, v in walk(spec) if p and is_plain_credential(_last_key(p), v)}
+                secrets = {_key_path(p) for p, v in walk(spec) if p and is_plain_credential(_last_key(p), v)}
                 if url and not command:
                     target, in_url = scrub_endpoint(url, budget)
                     transport = "http"
@@ -366,6 +371,8 @@ def find_mcp(ctx: Context, parsed: dict[Path, dict]) -> list[McpServer]:
                     secrets.update(in_command)
                 servers.append(McpServer(name=str(name), source=ctx.show(path), transport=transport, target=target,
                                          inline_secret_keys=sorted(secrets)))
+        if unread is not None and budget[1] > before:
+            unread[ctx.show(path)] = budget[1] - before
     return servers
 
 
@@ -391,8 +398,18 @@ def find_plain_keys(ctx: Context, parsed: dict[Path, dict], skip_mcp: bool) -> l
 
 
 def _key_path(keys: tuple[str, ...]) -> str:
-    """A key path as it may be shown. A table can be named by a key someone pasted there, so each part is checked."""
-    return dotted(tuple(k if k.startswith("[") else _provider_name(k) for k in keys))
+    """A key path as it may be shown. A table can be named by a key someone pasted there, so each part is checked.
+    Only the index of a list, which the walk writes as `[0]`, is not: a table named `[sk-...]` starts with `[` too."""
+    return dotted(tuple(_key_part(k) for k in keys))
+
+
+def _key_part(key: str) -> str:
+    if re.fullmatch(r"\[[0-9]+\]", key):
+        return key                      # the index of a list
+    if len(key) > 2 and key.startswith("[") and key.endswith("]"):
+        # A name in one pair of brackets is checked without them, so that a slug or a UUID reads as it does bare.
+        return key if _provider_name(key[1:-1]) == key[1:-1] else "<redacted>"
+    return _provider_name(key)
 
 
 def provider_for_host(host: str) -> str:
