@@ -666,6 +666,8 @@ def scrub_arg(text: str, depth: int = 0, script: bool = False, header: bool = Tr
         if _NOT_A_NAME.search(name):
             # Text with such a word in it, and not a name. It is shown, so it is read as an argument of its own:
             # in `{"token": "abc="}`, `Bearer abc=` and `--token:abc=` the `=` is part of the credential.
+            # The value may have text after it (`x password='abc' y`), so it is reported for what a pair in it is too.
+            hit = hit or _scrub_inside(inner)[1]
             name, inside = scrub_arg(name, depth + 1, header=header) if depth < 3 else _scrub_inside(name)
             hit = hit or inside
         return f"{quote}{name}={shown}{quote}", hit

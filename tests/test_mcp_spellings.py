@@ -300,3 +300,9 @@ def test_what_only_names_an_account_key_is_shown():
     for argv in (["srv", "--cs", "AccountName=acct;Mode=x"], ["srv", "--cs", "Mode=x;AccountKeyVault=prod;AccountKeyName=main"],
                  ["srv", "--cs", "AccountName=acct;AccountKey=${AZURE_KEY}"]):
         assert scrub_argv(argv) == (argv, []), argv
+
+
+@pytest.mark.parametrize("name", ["AccountKey", "password"])
+def test_a_quoted_value_with_text_before_and_after_it_is_reported(name):
+    out, hits = scrub_argv(["srv", f"x {name}='{T}' y"])
+    assert T not in out[1] and hits == [1]
