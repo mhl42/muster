@@ -94,6 +94,13 @@ def run_blackbox(ctx: Context, limit: int, say: Callable[[str], None] = lambda t
     for agent, agent_refs in by_agent.items():
         rows: list[dict] = []
         read = failed = skipped = unfollowed = unchecked = 0
+        # Newer versions of blackbox list a project folder that is a link out of the agent's own as a session with a
+        # problem and the current time. It is no session, so it takes none of the places of the newest ones.
+        links = [r for r in agent_refs if (getattr(r, "extra", None) or {}).get("problem")]
+        if links:
+            agent_refs = [r for r in agent_refs if not (getattr(r, "extra", None) or {}).get("problem")]
+            notes.append(f"blackbox did not read {len(links)} {agent} project folder{'s' if len(links) != 1 else ''} "
+                         f"that {'are links' if len(links) != 1 else 'is a link'} out of the agent's own folder")
         chosen = agent_refs[:limit]
         for number, ref in enumerate(chosen, 1):
             say(f"blackbox is reading {agent} session {number} of {len(chosen)}")
