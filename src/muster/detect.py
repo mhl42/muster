@@ -354,7 +354,7 @@ def find_mcp(ctx: Context, parsed: dict[Path, dict]) -> list[McpServer]:
                 if not url and not command:
                     continue
                 # Where in this entry a credential sits, as a key path inside the entry. Never the value.
-                secrets = {dotted(p) for p, v in walk(spec) if p and is_plain_credential(_last_key(p), v)}
+                secrets = {_key_path(p) for p, v in walk(spec) if p and is_plain_credential(_last_key(p), v)}
                 if url and not command:
                     target, in_url = scrub_endpoint(url, budget)
                     transport = "http"
@@ -391,8 +391,18 @@ def find_plain_keys(ctx: Context, parsed: dict[Path, dict], skip_mcp: bool) -> l
 
 
 def _key_path(keys: tuple[str, ...]) -> str:
-    """A key path as it may be shown. A table can be named by a key someone pasted there, so each part is checked."""
-    return dotted(tuple(k if k.startswith("[") else _provider_name(k) for k in keys))
+    """A key path as it may be shown. A table can be named by a key someone pasted there, so each part is checked.
+    Only the index of a list, which the walk writes as `[0]`, is not: a table named `[sk-...]` starts with `[` too."""
+    return dotted(tuple(_key_part(k) for k in keys))
+
+
+def _key_part(key: str) -> str:
+    if re.fullmatch(r"\[[0-9]+\]", key):
+        return key                      # the index of a list
+    if len(key) > 2 and key.startswith("[") and key.endswith("]"):
+        # A name in one pair of brackets is checked without them, so that a slug or a UUID reads as it does bare.
+        return key if _provider_name(key[1:-1]) == key[1:-1] else "<redacted>"
+    return _provider_name(key)
 
 
 def provider_for_host(host: str) -> str:

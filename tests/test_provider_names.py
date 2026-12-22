@@ -107,6 +107,62 @@ def test_a_table_named_by_a_key_is_not_shown_in_the_path_of_an_endpoint(tmp_path
     assert any("provider.<redacted>.options.baseURL" in s for s in sources), sources
 
 
+@pytest.mark.parametrize("name", ["[" + SK + "]", "[" + LONG + "]", "[" + SK, "[0]" + SK, "[[" + LONG + "]]"])
+def test_a_table_whose_name_starts_with_a_bracket_is_checked_like_any_other(tmp_path, name):
+    """A part of a key path that starts with `[` was taken for the index of a list, which is written `[0]`, and
+    went out as it was written: in the path of an address, in the source of MU004 and in the title of MU001."""
+    home = codex(tmp_path, f'model_provider = "x"\n[model_providers.{json.dumps(name)}]\nbase_url = "https://llm.example.com/v1"\n')
+    (home / ".config" / "opencode").mkdir(parents=True)
+    (home / ".config" / "opencode" / "opencode.json").write_text(json.dumps(
+        {"provider": {name: {"options": {"baseURL": "https://llm.example.com/v1", "apiKey": "Zz9" + "x" * 21}}}}))
+    report = read(home)
+    shown = render_text(report, verbose=True) + render_html(report) + json.dumps(report.to_dict())
+    assert SK not in shown and LONG not in shown
+    sources = [p.source for a in report.agents for p in a.providers] + [f.source for f in report.findings]
+    assert any("model_providers.<redacted>.base_url" in s for s in sources), sources
+    assert "Credential in plain text under `provider.<redacted>.options.apiKey`" in [f.title for f in report.findings]
+
+
+def test_the_index_of_a_list_and_a_name_in_brackets_are_shown_as_before(tmp_path):
+    home = codex(tmp_path, 'model_provider = "x"\n[[profiles]]\nname = "a"\nbase_url = "https://llm.example.com/v1"\n')
+    (home / ".config" / "opencode").mkdir(parents=True)
+    (home / ".config" / "opencode" / "opencode.json").write_text(json.dumps({
+        "mcp": {"gh": {"type": "local", "command": ["npx", "-y", "srv", "--token", SK]}},
+        "provider": {"gw": {"options": {"headers": [{"apiKey": "Zz9" + "x" * 21}]}},
+                     "[staging]": {"options": {"baseURL": "https://llm.example.com/v1", "apiKey": "Zz9" + "y" * 21}}},
+        "list": [{"apiKey": "Zz9" + "w" * 21}, [{"apiKey": "Zz9" + "v" * 21}]]}))
+    report = read(home)
+    assert sorted(f.title for f in report.findings if f.rule == "MU001") == [
+        "Credential in plain text under `list[0].apiKey`", "Credential in plain text under `list[1][0].apiKey`",
+        "Credential in plain text under `mcp.gh.command[4]`",
+        "Credential in plain text under `provider.gw.options.headers[0].apiKey`",
+        "Credential in plain text under `provider[staging].options.apiKey`"]
+    sources = [p.source for a in report.agents for p in a.providers]
+    assert "~/.codex/config.toml (profiles[0].base_url)" in sources
+    assert "~/.config/opencode/opencode.json (provider[staging].options.baseURL)" in sources
+
+
+@pytest.mark.parametrize("name", ["my-company-internal-llm-gateway-v2-prod", "3fa85f64-5717-4562-b3fc-2c963f66afa6"])
+def test_a_slug_or_a_uuid_in_brackets_reads_as_it_does_bare(tmp_path, name):
+    home = codex(tmp_path, f'model_provider = "x"\n[model_providers."[{name}]"]\nbase_url = "https://llm.example.com/v1"\n')
+    sources = [p.source for a in read(home).agents for p in a.providers]
+    assert f"~/.codex/config.toml (model_providers[{name}].base_url)" in sources
+
+
+@pytest.mark.parametrize("name", ["[" + SK + "]", SK, "[" + LONG + "]", LONG])
+def test_a_key_as_the_name_of_a_variable_of_an_mcp_server_is_not_shown_and_reported_once(tmp_path, name):
+    """The place of a credential in an MCP entry was named by its key path as it stood, so a key pasted as the name
+    of a variable went out in the title of MU001. The same credential was then reported a second time, because the
+    title of the first report no longer ended in the place named for the server."""
+    home = tmp_path / "home"
+    (home / ".pi" / "agent").mkdir(parents=True)
+    (home / ".pi" / "agent" / "mcp.json").write_text(json.dumps({"mcpServers": {"gw": {"command": "srv", "env": {name: GH}}}}))
+    report = read(home)
+    shown = render_text(report, verbose=True) + render_html(report) + json.dumps(report.to_dict())
+    assert SK not in shown and LONG not in shown and GH not in shown
+    assert [f.title for f in report.findings if f.rule == "MU001"] == ["Credential in plain text under `mcpServers.gw.env.<redacted>`"]
+
+
 @pytest.mark.parametrize("value", ["openai.{}", "openai ({})", "[{}]", "openai@{}", "openai|{}", "key-{}", "a+{}", "<{}>"])
 def test_a_key_that_does_not_start_a_word_is_hidden_and_reported(tmp_path, value):
     shown, titles = outputs_of(codex(tmp_path, f'model_provider = "{value.format(SK)}"\n'))
