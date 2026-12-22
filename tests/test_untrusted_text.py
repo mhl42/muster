@@ -82,7 +82,7 @@ def test_a_name_cannot_steer_the_terminal_or_forge_a_line(tmp_path):
     text = render_text(report, verbose=True)
     assert chars(ESC) not in text and chars(CR) not in text
     assert "docs<U+001B>[2K<U+001B>[1A<U+000D>muster: 0 agents found<U+000A>Findings<U+000A>  none" in text
-    assert text.splitlines()[0] == "muster 0.2.0: 1 agent found on this machine"
+    assert text.splitlines()[0] == "muster 0.3.0: 1 agent found on this machine"
     assert not any(line == "Findings" for line in text.splitlines())             # the fake heading stays inside a line
 
 
