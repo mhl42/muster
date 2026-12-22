@@ -25,6 +25,29 @@ Most developer machines now carry several agents. Each has its own config folder
 - **Honest about what it cannot know.** "Credential present" means stored here, not accepted by the provider. [LIMITS.md](LIMITS.md) lists the rest, and tests pin each limit.
 - **Standard library only.** Python 3.11 or later. It calls [shrapnel](https://github.com/mhl42/shrapnel), [blackbox](https://github.com/mhl42/blackbox) and [subtext](https://github.com/mhl42/subtext) when they are installed, and works without them.
 
+## Contributors
+
+muster is built by these people.
+
+<table>
+  <tr>
+    <td align="center">
+      <a href="https://github.com/christianvari"><img src="https://github.com/christianvari.png?size=160" width="80" height="80" alt=""><br><b>Christian Vari</b></a><br>
+      <a href="https://github.com/mhl42/muster/commits?author=christianvari">@christianvari</a>
+    </td>
+    <td align="center">
+      <a href="https://github.com/MarioPoneder"><img src="https://github.com/MarioPoneder.png?size=160" width="80" height="80" alt=""><br><b>Mario Poneder</b></a><br>
+      <a href="https://github.com/mhl42/muster/commits?author=MarioPoneder">@MarioPoneder</a>
+    </td>
+    <td align="center">
+      <a href="https://github.com/stbeyer"><img src="https://github.com/stbeyer.png?size=160" width="80" height="80" alt=""><br><b>Stefan Beyer</b></a><br>
+      <a href="https://github.com/mhl42/muster/commits?author=stbeyer">@stbeyer</a>
+    </td>
+  </tr>
+</table>
+
+The [contributors page](https://github.com/mhl42/muster/graphs/contributors) has every commit.
+
 ## Quick start
 
 ```bash
