@@ -10,6 +10,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 from conftest import WINDOWS, npm_shim
 from muster.context import Context
 from muster.report import render_text
@@ -225,6 +227,42 @@ def test_an_empty_windows_folder_in_another_home_does_not_silence_mu002(tmp_path
     assert "Goose" not in report.not_found
     # Where this test runs on Windows there is no mode to read, and none is claimed.
     assert [f.rule for f in report.findings if f.rule == "MU002"] == ([] if WINDOWS else ["MU002"])
+
+
+def test_an_empty_macos_folder_in_another_home_does_not_hide_its_agents(tmp_path):
+    """Found in review: `mkdir -p "Library/Application Support"` in a home read with --home made it a macOS one, so
+    Claude Desktop under ~/.config was not found, nor its MU001, and `--fail-on` passed."""
+    home = tmp_path / "home"
+    (home / "Library" / "Application Support").mkdir(parents=True)
+    (home / ".config" / "Claude").mkdir(parents=True)
+    (home / ".config" / "Claude" / "claude_desktop_config.json").write_text(json.dumps(
+        {"mcpServers": {"db": {"command": "srv", "args": ["--token", "made-up-token-value-000"]}}}))
+    ctx = Context.from_env(home=home)
+    assert ctx.platform == "linux"                      # an empty folder is not a layout
+    assert ctx.appdata == ctx.home / ".config"
+    report = run(ctx, OFF)
+    assert [s.name for s in agent(report, "Claude Desktop").mcp_servers] == ["db"]
+    assert [f.agent for f in report.findings if f.rule == "MU001"] == ["Claude Desktop"]
+
+
+@pytest.mark.skipif(WINDOWS, reason="Windows keeps no file modes")
+def test_a_macos_folder_that_may_be_entered_but_not_listed_is_still_a_layout(tmp_path):
+    """A folder with mode 0311 cannot be listed, and a file in it can still be read by its path. It is not known to
+    be empty, so it makes the home a macOS one, as it did before empty folders stopped counting."""
+    home = tmp_path / "home"
+    support = home / "Library" / "Application Support"
+    (support / "Claude").mkdir(parents=True)
+    (support / "Claude" / "claude_desktop_config.json").write_text(json.dumps(
+        {"mcpServers": {"db": {"command": "srv", "args": ["--token", "made-up-token-value-000"]}}}))
+    os.chmod(support, 0o311)
+    try:
+        if os.access(support, os.R_OK):
+            pytest.skip("this account may list any folder")
+        ctx = Context.from_env(home=home)
+        assert ctx.platform == "darwin"
+        assert [s.name for s in agent(run(ctx, OFF), "Claude Desktop").mcp_servers] == ["db"]
+    finally:
+        os.chmod(support, 0o755)
 
 
 def test_a_windows_layout_in_another_home_still_has_its_file_modes_read(tmp_path):
