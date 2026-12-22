@@ -16,7 +16,8 @@ MAX_BYTES = 4_000_000
 REDACTED = "<redacted>"
 
 SECRET_NAME = re.compile(
-    r"(TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CREDENTIAL|BEARER|COOKIE|AUTHORIZATION)",
+    r"(TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CREDENTIAL|BEARER|COOKIE|AUTHORIZATION"
+    r"|ACCOUNT[_-]?KEY$)",      # `AccountKey=` in an Azure connection string. `AccountKeyName` names a key and is not one
     re.IGNORECASE,
 )
 # Key names that match the pattern above and never hold a secret.
@@ -168,7 +169,7 @@ _POINTER_AT_START = re.compile(POINTER.pattern.removesuffix("$"))     # the same
 _PAIR = re.compile(
     r"(?<![A-Za-z0-9_.\-])(?P<open>[\"']?)"
     r"(?P<name>[A-Za-z0-9_.\-]{0,40}?(?:token|secret|password|passwd|pwd|passphrase|api[_-]?key|access[_-]?key"
-    r"|private[_-]?key|credential|authorization|cookie|bearer)[A-Za-z0-9_.\-]{0,40})(?P=open)"
+    r"|private[_-]?key|credential|authorization|cookie|bearer|account[_-]?key(?![A-Za-z0-9_.\-]))[A-Za-z0-9_.\-]{0,40})(?P=open)"
     r"(?P<sep>\s{0,3}[:=]\s{0,3})"
     r"(?:(?P<q>[\"'])(?P<quoted>(?:(?!(?P=q)).){0,2000})(?P=q)"
     r"|(?P<bare>\$?\{\{[^{}\n]{1,80}\}\}|[\"']?(?:(?:Bearer|Basic|Token|Digest)\s+)?[^\s\"';&]{1,2000}))",

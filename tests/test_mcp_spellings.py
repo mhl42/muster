@@ -265,3 +265,26 @@ def test_a_run_of_backslashes_and_quotes_does_not_slow_a_value_down(unit):
         began = time.monotonic()
         scrub_argv(["srv", text, "sh", "-c", text])
         assert time.monotonic() - began < 0.5, (unit, size)     # a few milliseconds here; the margin is for a busy machine
+
+
+# -- 6: the key of a storage account in a connection string ---------------------------------------------------------
+
+@pytest.mark.parametrize("argv", [
+    ["srv", "--connection-string", f"DefaultEndpointsProtocol=https;AccountName=acct;AccountKey={PAD};EndpointSuffix=core.example.net"],
+    ["srv", f"--connection-string=AccountName=acct;AccountKey={PAD}"], ["srv", f"AccountName=acct;AccountKey={PAD}"],
+    ["srv", "--cs", f"AccountEndpoint=https://x.example.com:443/;AccountKey={PAD};"], ["srv", "--cs", f"AccountKey={PAD}"],
+    ["srv", "--cs", f"accountname=acct;accountkey={T}"], ["srv", "--cs", json.dumps({"cs": f"AccountName=acct;AccountKey={PAD}"})],
+    ["docker", "run", "-e", f"AZURE_STORAGE_CONNECTION_STRING=DefaultEndpointsProtocol=https;AccountName=acct;AccountKey={PAD};X=y", "img"],
+    ["sh", "-c", f'srv --cs "AccountName=acct;AccountKey={PAD}"'], ["srv", "--opts", f"mode=1 account_key={T}"],
+], ids=lambda a: " ".join(a)[:60])
+def test_the_account_key_of_a_connection_string_is_hidden_and_reported(argv):
+    """`SharedAccessKey=` in a connection string was hidden and reported, and `AccountKey=` was printed."""
+    out, hits = scrub_argv(argv)
+    assert PAD.rstrip("=") not in " ".join(out) and T not in " ".join(out), out
+    assert len(hits) == 1, (out, hits)
+
+
+def test_what_only_names_an_account_key_is_shown():
+    for argv in (["srv", "--cs", "AccountName=acct;Mode=x"], ["srv", "--cs", "Mode=x;AccountKeyVault=prod;AccountKeyName=main"],
+                 ["srv", "--cs", "AccountName=acct;AccountKey=${AZURE_KEY}"]):
+        assert scrub_argv(argv) == (argv, []), argv
