@@ -423,3 +423,31 @@ def test_a_project_folder_that_is_a_link_takes_no_place_of_a_session(tmp_path, m
     report = read(make_home(tmp_path, "{}"), Options(sessions=2))
     assert report.incomplete == ["blackbox did not read 2 Claude Code project folders that are links out of the agent's own folder"]
     assert [t.note for a in report.agents for t in a.tools if t.tool == "blackbox"] == ["newest 2 of 3 sessions read"]
+
+
+def test_a_cursor_database_that_was_not_read_is_not_called_a_linked_folder(tmp_path, monkeypatch):
+    """blackbox lists a database, or a -wal file, that it did not read with a problem, as it does a linked project
+    folder. 0.3.0 said of it that blackbox "did not read 1 Cursor project folder that is a link out of the agent's own
+    folder". It is no session: it takes no place among the newest ones, and it is told however old it is."""
+    def ref(name, **extra):
+        return types.SimpleNamespace(agent="Cursor", id=name, paths=[], extra=extra)
+
+    chats = [ref(f"chat{n}", db=True) for n in range(3)]
+    link = ref("-code-web", problem="is a link")
+    broken = ref("state.vscdb", db=True, problem="could not read state.vscdb: DatabaseError")
+    wal = ref("state.vscdb-wal", db=True, problem="state.vscdb-wal was not read")
+    fake_analyse = {"analyse": lambda session: []}
+    missing = "blackbox could not read all of Cursor's chat database, so chats may be missing"
+    linked = "blackbox did not read 1 Cursor project folder that is a link out of the agent's own folder"
+    home = make_home(tmp_path, "{}")
+    for listed, notes in (([wal, *chats], [missing]), ([*chats, broken], [missing]), ([broken], [missing]), ([broken, wal, *chats], [missing]),
+                          ([link, *chats], [linked]), ([*chats, link, broken], [missing, linked]), (chats, [])):
+        read_refs = []
+
+        def parse(r):
+            read_refs.append(r.id)
+            return types.SimpleNamespace(events=[1], problems=[], skipped_lines=0)
+
+        fake_tool(monkeypatch, "blackbox", sources={"discover": lambda home, environ, listed=listed: listed, "parse": parse}, analyse=fake_analyse)
+        assert read(home, Options(sessions=2)).incomplete == notes, [r.id for r in listed]
+        assert read_refs == [r.id for r in listed if r in chats][:2]

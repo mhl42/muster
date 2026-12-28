@@ -95,10 +95,15 @@ def run_blackbox(ctx: Context, limit: int, say: Callable[[str], None] = lambda t
         rows: list[dict] = []
         read = failed = skipped = unfollowed = unchecked = 0
         # Newer versions of blackbox list a project folder that is a link out of the agent's own as a session with a
-        # problem and the current time. It is no session, so it takes none of the places of the newest ones.
-        links = [r for r in agent_refs if (getattr(r, "extra", None) or {}).get("problem")]
-        if links:
+        # problem and the current time. It is no session, so it takes none of the places of the newest ones. The same
+        # goes for a chat database of Cursor's, listed when it, or the -wal file with its newest chats, was not read.
+        listed = [r for r in agent_refs if (getattr(r, "extra", None) or {}).get("problem")]
+        links = [r for r in listed if not r.extra.get("db")]
+        if listed:
             agent_refs = [r for r in agent_refs if not (getattr(r, "extra", None) or {}).get("problem")]
+        if len(listed) > len(links):
+            notes.append(f"blackbox could not read all of {agent}'s chat database, so chats may be missing")
+        if links:
             notes.append(f"blackbox did not read {len(links)} {agent} project folder{'s' if len(links) != 1 else ''} "
                          f"that {'are links' if len(links) != 1 else 'is a link'} out of the agent's own folder")
         chosen = agent_refs[:limit]
